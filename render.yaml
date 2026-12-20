@@ -11,7 +11,7 @@ services:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
-        value: "22.13.0"
+        value: "22.21.1"
       - key: DATA_DIR
         value: /var/data
       - key: POLARQ_SETUP_CODE

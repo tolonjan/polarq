@@ -27,6 +27,8 @@ const isAdmin = u => !!u && u.roles.includes('johto')
 
 /* ---------- database ---------- */
 const db = new DatabaseSync(join(DATA_DIR, 'polarq.db'))
+// Keep a strong reference: older Node 22 releases close an unreferenced database and finalize its statements.
+globalThis.__polarqDb = db
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA busy_timeout = 5000;
