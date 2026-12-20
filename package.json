@@ -1,0 +1,13 @@
+{
+  "name": "polarq",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PolarQ: turvallisuus, kalusto ja vieraspalvelu Lapin safari- ja lomayrityksille",
+  "type": "module",
+  "main": "server.js",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "import": "node tools/import-artifact.mjs"
+  }
+}

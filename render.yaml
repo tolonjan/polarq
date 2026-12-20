@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: polarq
+    runtime: node
+    region: frankfurt
+    plan: starter
+    buildCommand: "true"
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22.13.0"
+      - key: DATA_DIR
+        value: /var/data
+      - key: POLARQ_SETUP_CODE
+        generateValue: true
+      - key: ANTHROPIC_API_KEY
+        sync: false
+    disk:
+      name: polarq-data
+      mountPath: /var/data
+      sizeGB: 1

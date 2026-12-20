@@ -1,0 +1,18 @@
+{
+  "id": "/",
+  "name": "PolarQ",
+  "short_name": "PolarQ",
+  "description": "Turvallisuus, kalusto ja vieraspalvelu Lapin safari- ja lomayrityksille",
+  "start_url": "/?pwa=1",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090b13",
+  "theme_color": "#090d17",
+  "lang": "fi",
+  "icons": [
+    { "src": "/icons/polarq-app-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/polarq-app-icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
