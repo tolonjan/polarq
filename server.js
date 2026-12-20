@@ -86,7 +86,7 @@ const checkPass = (p, stored) => {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 const tokenHash = t => createHash('sha256').update(t).digest('hex')
-const cookies = req => Object.fromEntries((req.headers.cookie || '').split(/; */).filter(Boolean).map(c => { const i = c.indexOf('='); return [c.slice(0, i), decodeURIComponent(c.slice(i + 1))] }))
+const cookies = req => Object.fromEntries((req.headers.cookie || '').split(/; */).filter(c => c.includes('=')).map(c => { const i = c.indexOf('='); let v = c.slice(i + 1); try { v = decodeURIComponent(v) } catch {} return [c.slice(0, i).trim(), v] }))
 const SESSION_DAYS = 30
 function currentUser(req) {
   const t = cookies(req).pq_s
@@ -422,7 +422,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 404, 'text/html; charset=utf-8', shell('Ei löytynyt', '<div class="card narrow"><h1>Sivua ei löytynyt</h1><p><a href="/">Etusivulle</a></p></div>'))
   } catch (e) {
     console.error(e)
-    if (!res.headersSent) json(res, e.status || 500, { code: e.status === 413 ? 'invalid_argument' : 'internal' })
+    if (!res.headersSent) json(res, e.status || 500, { code: e.status === 413 ? 'invalid_argument' : 'internal', detail: String(e && e.message || e).slice(0, 200) })
     else res.end()
   }
 })
