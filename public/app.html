@@ -241,6 +241,9 @@ body.guest .seg,body.guest #syncbtn{display:none}
 details>summary{list-style:none}details>summary::-webkit-details-marker{display:none}details>summary::after{content:'+';margin-left:auto;color:var(--acc);font-size:22px}details[open]>summary::after{content:'–'}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;z-index:50;max-width:90vw}
 @media(max-width:620px){.seg{overflow-x:auto;max-width:100%;scrollbar-width:none}.seg a{flex:none;padding:8px 10px;font-size:13px}}
+.pq-back{display:inline-flex;align-items:center;gap:8px;align-self:flex-start;min-height:44px;padding:0 16px;margin:0 0 14px;border-radius:999px;border:1px solid var(--line);background:#141b29cc;color:var(--ink);font-weight:700;font-size:15px;cursor:pointer}
+.pq-back:hover{background:#1c2537}
+.pq-back span{color:var(--acc);font-size:18px;line-height:1}
 </style>
 </head>
 <body>
@@ -432,6 +435,8 @@ function route() {
   render(true);
   scrollTo(0, 0);
 }
+let pqBackHash = '';
+addEventListener('hashchange', e => { try { const o = new URL(e.oldURL).hash; if (o && !/^#(opas|kohde-|kelkka-)/i.test(o)) pqBackHash = o; } catch (err) {} });
 addEventListener('hashchange', route);
 
 /* ---------- render ---------- */
@@ -501,7 +506,8 @@ function vGuide() {
   else if (ui.screen === 'group') body = gGroup();
   else body = ui.tab === 'safety' ? gSafety() : ui.tab === 'log' ? gLog() : ui.tab === 'cabins' ? gCabins() : gToday();
   const nav = me && ui.screen === 'home' ? `<nav class="tabs four" aria-label="Oppaan valikko">${tabBtn('today', 'Kalusto', ICON.today)}${tabBtn('cabins', 'Mökit', ICON.cabin)}${tabBtn('safety', 'Turvallisuus', ICON.safe)}${tabBtn('log', 'Kirjaukset', ICON.log)}</nav>` : '';
-  return `<div class="phonewrap"><div class="phone"><div class="scr">${body}</div>${nav}</div></div>`;
+  const back = me && ui.screen !== 'home' ? `<button type="button" class="pq-back" data-act="goback"><span aria-hidden="true">←</span> ${h(backLabel())}</button>` : '';
+  return `<div class="phonewrap"><div class="phone"><div class="scr">${back}${body}</div>${nav}</div></div>`;
 }
 function gName() {
   return `<div style="padding-top:40px;display:flex;flex-direction:column;gap:16px">
@@ -2606,6 +2612,22 @@ document.addEventListener('keydown', e => {
   if (id === 'r_q') { e.preventDefault(); askMenu(); } else if (id === 'cq_q') { e.preventDefault(); askCabin(); }
 });
 
+
+/* ---------- back button (standalone app) ---------- */
+const PQ_VIEW_NAMES = { '#kohteet': 'Kohteet', '#johto': 'Johto', '#vastuu': 'Vastuuhenkilö', '#huolto': 'Huolto', '#asiakas': 'Asiakas', '#ravintola': 'Ravintola', '#raportti': 'Raportit', '#tagit': 'Tagit' };
+function pqUnitBack() { const s = ui.screen; return (s === 'act' || s === 'acheck') ? (ui.act && ui.act.id) || ui.unit || null : null; }
+function backLabel() {
+  const u = pqUnitBack();
+  if (u) return 'Takaisin: ' + unitName(u);
+  if (['asset', 'sled', 'cabin'].includes(ui.screen) && pqBackHash) return 'Takaisin: ' + (PQ_VIEW_NAMES[pqBackHash] || (/^#ryhma-/.test(pqBackHash) ? 'Kohdelista' : 'edelliseen'));
+  return 'Takaisin';
+}
+A.goback = function () {
+  const u = pqUnitBack();
+  if (u && unitOf(u)) { A.openunit(u); scrollTo(0, 0); return; }
+  if (['asset', 'sled', 'cabin'].includes(ui.screen) && pqBackHash) { const t = pqBackHash; pqBackHash = ''; ui.screen = 'home'; location.hash = t; return; }
+  ui.screen = 'home'; scrollTo(0, 0);
+};
 
 /* ---------- keep in-progress work across page reloads ---------- */
 function snap() {}
