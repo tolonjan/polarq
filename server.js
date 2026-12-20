@@ -36,7 +36,9 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS blobs (id TEXT PRIMARY KEY, type TEXT NOT NULL, data BLOB NOT NULL, created INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, roles TEXT NOT NULL, created INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, username TEXT NOT NULL, expires INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS invites (token TEXT PRIMARY KEY, username TEXT NOT NULL, expires INTEGER NOT NULL);
 `)
+for (const col of ['email', 'phone']) { try { db.exec(`ALTER TABLE users ADD COLUMN ${col} TEXT`) } catch (e) { /* already there */ } }
 const q = {
   allDocs: db.prepare('SELECT col, id, data, dev FROM docs'),
   getDoc: db.prepare('SELECT data, dev FROM docs WHERE col = ? AND id = ?'),
@@ -45,7 +47,12 @@ const q = {
   countDocs: db.prepare('SELECT COUNT(*) AS n FROM docs'),
   putBlob: db.prepare('INSERT INTO blobs (id, type, data, created) VALUES (?, ?, ?, ?)'),
   getBlob: db.prepare('SELECT type, data FROM blobs WHERE id = ?'),
-  users: db.prepare('SELECT username, name, roles, created FROM users ORDER BY name'),
+  users: db.prepare('SELECT username, name, roles, created, email, phone FROM users ORDER BY name'),
+  setContact: db.prepare('UPDATE users SET email = ?, phone = ? WHERE username = ?'),
+  addInvite: db.prepare('INSERT INTO invites (token, username, expires) VALUES (?, ?, ?)'),
+  invite: db.prepare('SELECT i.username, i.expires, u.name FROM invites i JOIN users u ON u.username = i.username WHERE i.token = ?'),
+  delInvites: db.prepare('DELETE FROM invites WHERE username = ?'),
+  oldInvites: db.prepare('DELETE FROM invites WHERE expires < ?'),
   user: db.prepare('SELECT * FROM users WHERE username = ?'),
   countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
   addUser: db.prepare('INSERT INTO users (username, name, hash, roles, created) VALUES (?, ?, ?, ?, ?)'),
@@ -218,28 +225,60 @@ ${msg ? `<p class="err" role="alert">${esc(msg)}</p>` : ''}
 <label>Salasana<input name="password" type="password" required autocomplete="current-password"></label>
 <button>Kirjaudu</button></form></div>`)
 }
-function usersPage(me, msg = '', err = '') {
+const INVITE_DAYS = 7
+function newInvite(username) {
+  const t = randomBytes(24).toString('hex')
+  q.oldInvites.run(Date.now()); q.delInvites.run(username)
+  q.addInvite.run(tokenHash(t), username, Date.now() + INVITE_DAYS * 86400000)
+  return t
+}
+const baseUrl = req => (process.env.PUBLIC_URL || ((req.headers['x-forwarded-proto'] || (SECURE ? 'https' : 'http')) + '://' + req.headers.host)).replace(/\/$/, '')
+function inviteBox(req, u, token) {
+  const link = baseUrl(req) + '/kutsu/' + token
+  const first = String(u.name).split(' ')[0]
+  const text = `Hei ${first}! Sinut on lisätty PolarQ-sovellukseen. Avaa linkki ja valitse oma salasanasi: ${link}\nKäyttäjätunnuksesi on ${u.username}. Linkki on voimassa ${INVITE_DAYS} päivää.`
+  const phone = String(u.phone || '').replace(/[^0-9]/g, '').replace(/^0/, '358')
+  const wa = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(text)
+  const mail = 'mailto:' + encodeURIComponent(u.email || '') + '?subject=' + encodeURIComponent('Kutsu PolarQ-sovellukseen') + '&body=' + encodeURIComponent(text)
+  return `<div class="card invite" id="kutsu"><h2>Lähetä kutsu: ${esc(u.name)}</h2>
+<p class="muted">${esc(first)} avaa linkin ja valitsee itse salasanansa. Linkki toimii kerran ja on voimassa ${INVITE_DAYS} päivää.</p>
+<div class="sendrow"><a class="btn wa" href="${esc(wa)}" target="_blank" rel="noopener">Lähetä WhatsAppilla</a><a class="btn sec" href="${esc(mail)}">Lähetä sähköpostilla</a></div>
+<label>Tai kopioi linkki<input readonly value="${esc(link)}" onclick="this.select()"></label></div>`
+}
+function usersPage(req, me, msg = '', err = '', invite = null) {
   const users = q.users.all().map(u => ({ ...u, roles: JSON.parse(u.roles) }))
   const boxes = (sel, name = 'roles') => Object.entries(ROLES).map(([k, v]) => `<label class="chk"><input type="checkbox" name="${name}" value="${k}" ${sel.includes(k) ? 'checked' : ''}><span><b>${v}</b><small>${ROLE_HELP[k]}</small></span></label>`).join('')
   return shell('Käyttäjät', `<p><a href="/#johto">← Takaisin sovellukseen</a></p><h1>Käyttäjät</h1>
 ${msg ? `<p class="ok" role="status">${esc(msg)}</p>` : ''}${err ? `<p class="err" role="alert">${esc(err)}</p>` : ''}
-<div class="card"><h2>Lisää käyttäjä</h2><form method="post" action="/kayttajat">
+${invite ? inviteBox(req, invite.user, invite.token) : ''}
+<div class="card"><h2>Kutsu uusi käyttäjä</h2><form method="post" action="/kayttajat">
 <input type="hidden" name="op" value="add">
-<div class="row"><label>Nimi<input name="name" required maxlength="60"></label>
-<label>Käyttäjätunnus<input name="username" required maxlength="40" autocapitalize="none" pattern="[A-Za-z0-9._-]{2,40}"></label>
-<label>Salasana (väh. 10 merkkiä)<input name="password" type="text" required minlength="10" autocomplete="off" value="${esc(randomBytes(6).toString('base64url'))}-${esc(randomBytes(3).toString('hex'))}"></label></div>
+<div class="row"><label>Nimi<input name="name" required maxlength="60" placeholder="Esim. Aino Korhonen"></label>
+<label>Käyttäjätunnus<input name="username" required maxlength="40" autocapitalize="none" pattern="[A-Za-z0-9._-]{2,40}" placeholder="Esim. aino"></label></div>
+<div class="row"><label>Puhelin (WhatsApp)<input name="phone" type="tel" maxlength="30" placeholder="040 123 4567"><small>Valinnainen</small></label>
+<label>Sähköposti<input name="email" type="email" maxlength="120" placeholder="aino@yritys.fi"><small>Valinnainen</small></label></div>
 <fieldset><legend>Roolit</legend><div class="roles">${boxes(['opas'])}</div></fieldset>
-<button>Lisää käyttäjä</button><p class="muted">Anna salasana käyttäjälle itse, esimerkiksi tekstiviestillä. Hän kirjautuu osoitteessa <b>/kirjaudu</b>.</p></form></div>
+<button>Luo käyttäjä ja kutsu</button><p class="muted">Seuraavaksi voit lähettää kutsun WhatsAppilla tai sähköpostilla. Käyttäjä valitsee salasanansa itse.</p></form></div>
 <h2 style="margin-top:28px">Kaikki käyttäjät (${users.length})</h2>
 ${users.map(u => `<details class="card user"><summary><span><b>${esc(u.name)}</b> <small>${esc(u.username)}</small></span><span class="tags">${u.roles.map(r => `<i>${esc(ROLES[r] || r)}</i>`).join('')}</span></summary>
+<form method="post" action="/kayttajat"><input type="hidden" name="op" value="invite"><input type="hidden" name="username" value="${esc(u.username)}"><button>Lähetä kutsu (WhatsApp tai sähköposti)</button></form>
 <form method="post" action="/kayttajat"><input type="hidden" name="op" value="edit"><input type="hidden" name="username" value="${esc(u.username)}">
-<label>Nimi<input name="name" required maxlength="60" value="${esc(u.name)}"></label>
-<fieldset><legend>Roolit</legend><div class="roles">${boxes(u.roles)}</div></fieldset><button>Tallenna</button></form>
-<form method="post" action="/kayttajat" class="row"><input type="hidden" name="op" value="pass"><input type="hidden" name="username" value="${esc(u.username)}">
-<label>Uusi salasana<input name="password" type="text" minlength="10" required autocomplete="off"></label><button class="sec">Vaihda salasana</button></form>
+<div class="row"><label>Nimi<input name="name" required maxlength="60" value="${esc(u.name)}"></label>
+<label>Puhelin (WhatsApp)<input name="phone" type="tel" maxlength="30" value="${esc(u.phone || '')}"></label>
+<label>Sähköposti<input name="email" type="email" maxlength="120" value="${esc(u.email || '')}"></label></div>
+<fieldset><legend>Roolit</legend><div class="roles">${boxes(u.roles)}</div></fieldset><button class="sec">Tallenna muutokset</button></form>
 ${u.username !== me.username ? `<form method="post" action="/kayttajat"><input type="hidden" name="op" value="del"><input type="hidden" name="username" value="${esc(u.username)}"><button class="danger">Poista käyttäjä</button></form>` : '<p class="muted">Tämä olet sinä.</p>'}
 </details>`).join('')}`)
 }
+function invitePage(name, username, msg = '') {
+  return shell('Tervetuloa', `<div class="card narrow"><h1>Tervetuloa, ${esc(String(name).split(' ')[0])}!</h1>
+<p class="muted">Valitse salasana PolarQ-sovellukseen. Käyttäjätunnuksesi on <b>${esc(username)}</b>.</p>${msg ? `<p class="err" role="alert">${esc(msg)}</p>` : ''}
+<form method="post"><input type="text" name="username" value="${esc(username)}" autocomplete="username" hidden>
+<label>Uusi salasana (vähintään 10 merkkiä)<input name="password" type="password" required minlength="10" autocomplete="new-password" autofocus></label>
+<label>Salasana uudelleen<input name="password2" type="password" required minlength="10" autocomplete="new-password"></label>
+<button>Tallenna ja kirjaudu</button></form></div>`)
+}
+const homeFor = roles => '#' + (['johto', 'vastuu', 'opas', 'huolto', 'ravintola'].find(r => roles.includes(r)) || 'asiakas')
 const pickRoles = f => [...new Set(f.getAll('roles'))].filter(r => ROLES[r])
 
 /* ---------- AI (optional, needs ANTHROPIC_API_KEY) ---------- */
@@ -297,7 +336,7 @@ const server = http.createServer(async (req, res) => {
       const u = q.user.get(String(f.get('username') || '').trim().toLowerCase())
       if (!u || !checkPass(String(f.get('password') || ''), u.hash)) return send(res, 401, 'text/html; charset=utf-8', loginPage('Käyttäjätunnus tai salasana oli väärä.', safeNext))
       const roles = JSON.parse(u.roles)
-      const home = safeNext || '#' + (roles.includes('johto') ? 'johto' : roles.includes('vastuu') ? 'vastuu' : roles.includes('opas') ? 'opas' : roles.includes('huolto') ? 'huolto' : roles.includes('ravintola') ? 'ravintola' : 'asiakas')
+      const home = safeNext || homeFor(roles)
       return redirect(res, '/' + home, { 'Set-Cookie': startSession(res, u.username) })
     }
     if (p === '/aloitus' && m === 'POST') {
@@ -317,28 +356,45 @@ const server = http.createServer(async (req, res) => {
         { 'Set-Cookie': 'pq_s=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' + (SECURE ? '; Secure' : ''), 'Cache-Control': 'no-store' })
     }
 
+    // Invite link: the user picks their own password
+    const im = p.match(/^\/kutsu\/([a-f0-9]{48})$/)
+    if (im) {
+      const inv = q.invite.get(tokenHash(im[1]))
+      if (!inv || inv.expires < Date.now()) return send(res, 410, 'text/html; charset=utf-8', shell('Kutsu vanhentunut', '<div class="card narrow"><h1>Kutsu ei ole enää voimassa</h1><p class="muted">Pyydä esihenkilöltäsi uusi kutsu.</p><p><a class="btn" href="/kirjaudu">Kirjautumiseen</a></p></div>'), { 'Cache-Control': 'no-store' })
+      if (m === 'GET') return send(res, 200, 'text/html; charset=utf-8', invitePage(inv.name, inv.username), { 'Cache-Control': 'no-store' })
+      const f = await form(req), pass = String(f.get('password') || '')
+      if (pass.length < 10) return send(res, 400, 'text/html; charset=utf-8', invitePage(inv.name, inv.username, 'Salasanassa pitää olla vähintään 10 merkkiä.'))
+      if (pass !== String(f.get('password2') || '')) return send(res, 400, 'text/html; charset=utf-8', invitePage(inv.name, inv.username, 'Salasanat eivät olleet samat.'))
+      q.setPass.run(hashPass(pass), inv.username); q.delInvites.run(inv.username); q.delUserSessions.run(inv.username)
+      return redirect(res, '/' + homeFor(JSON.parse(q.user.get(inv.username).roles)), { 'Set-Cookie': startSession(res, inv.username) })
+    }
+
     // User management (Johto)
     if (p === '/kayttajat') {
       if (!user) return redirect(res, '/kirjaudu')
       if (!isAdmin(user)) return send(res, 403, 'text/html; charset=utf-8', shell('Ei oikeutta', '<div class="card narrow"><h1>Ei oikeutta</h1><p>Käyttäjiä hallitsee johto.</p><p><a href="/">Takaisin</a></p></div>'))
-      if (m === 'GET') return send(res, 200, 'text/html; charset=utf-8', usersPage(user), { 'Cache-Control': 'no-store' })
+      if (m === 'GET') return send(res, 200, 'text/html; charset=utf-8', usersPage(req, user), { 'Cache-Control': 'no-store' })
       const f = await form(req), op = f.get('op'), un = String(f.get('username') || '').trim().toLowerCase()
-      const page = (msg, err) => send(res, err ? 400 : 200, 'text/html; charset=utf-8', usersPage(user, msg, err), { 'Cache-Control': 'no-store' })
+      const page = (msg, err, invite) => send(res, err ? 400 : 200, 'text/html; charset=utf-8', usersPage(req, user, msg, err, invite), { 'Cache-Control': 'no-store' })
+      const contact = () => [String(f.get('email') || '').trim().slice(0, 120) || null, String(f.get('phone') || '').trim().slice(0, 30) || null]
       if (op === 'add') {
-        const roles = pickRoles(f), name = String(f.get('name') || '').trim(), pass = String(f.get('password') || '')
+        const roles = pickRoles(f), name = String(f.get('name') || '').trim()
         if (!/^[a-z0-9._-]{2,40}$/.test(un)) return page('', 'Käyttäjätunnuksessa saa olla kirjaimia a–z, numeroita, piste, viiva ja alaviiva.')
         if (q.user.get(un)) return page('', 'Tunnus on jo käytössä.')
-        if (!name || pass.length < 10 || !roles.length) return page('', 'Anna nimi, vähintään 10 merkin salasana ja vähintään yksi rooli.')
-        q.addUser.run(un, name.slice(0, 60), hashPass(pass), JSON.stringify(roles), Date.now())
-        return page(`Lisätty ${name}. Tunnus: ${un}, salasana: ${pass}`)
+        if (!name || !roles.length) return page('', 'Anna nimi ja vähintään yksi rooli.')
+        q.addUser.run(un, name.slice(0, 60), hashPass(randomBytes(24).toString('hex')), JSON.stringify(roles), Date.now())
+        q.setContact.run(...contact(), un)
+        return page(`Käyttäjä ${name} luotu. Lähetä hänelle kutsu alta.`, '', { user: q.user.get(un), token: newInvite(un) })
       }
       const target = q.user.get(un)
       if (!target) return page('', 'Käyttäjää ei löytynyt.')
+      if (op === 'invite') return page('', '', { user: target, token: newInvite(un) })
       if (op === 'edit') {
         let roles = pickRoles(f); const name = String(f.get('name') || '').trim()
         if (!name || !roles.length) return page('', 'Anna nimi ja vähintään yksi rooli.')
         if (un === user.username && !roles.includes('johto')) roles = [...roles, 'johto']
         q.setUser.run(name.slice(0, 60), JSON.stringify(roles), un)
+        q.setContact.run(...contact(), un)
         return page('Tallennettu: ' + name)
       }
       if (op === 'pass') {

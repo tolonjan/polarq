@@ -32,3 +32,8 @@ details.user summary::-webkit-details-marker{display:none}
 details.user[open] summary{margin-bottom:8px}
 .tags{display:flex;gap:6px;flex-wrap:wrap}
 .tags i{font-style:normal;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;background:#10263a;color:var(--acc);border:1px solid #33e5c433}
+.invite{border-color:#33e5c466;box-shadow:0 0 0 1px #33e5c433,0 14px 36px #0004}
+.sendrow{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 4px}
+.btn.wa{background:linear-gradient(110deg,#4be39a,#25d366);color:#062014}
+.btn.sec{background:#1c2537;color:var(--ink);box-shadow:none;border:1px solid var(--line)}
+input[readonly]{color:var(--mute)}
