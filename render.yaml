@@ -16,8 +16,6 @@ services:
         value: /var/data
       - key: POLARQ_SETUP_CODE
         generateValue: true
-      - key: ANTHROPIC_API_KEY
-        sync: false
     disk:
       name: polarq-data
       mountPath: /var/data
