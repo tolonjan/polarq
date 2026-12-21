@@ -249,7 +249,7 @@ ${sensors.sort((a, b) => a.cabin.localeCompare(b.cabin)).map(s => `<details clas
 <div class="row"><label>Tyhjä mökki alle (°C)<input name="emptyMin" type="number" step="1" value="${c.emptyMin}"><small>Putkien jäätymisvaara</small></label>
 <label>Vieras paikalla, alle (°C)<input name="guestMin" type="number" step="1" value="${c.guestMin}"></label>
 <label>Ovi auki yli (min)<input name="doorMin" type="number" min="1" step="1" value="${c.doorMin}"></label></div><button class="sec">Tallenna rajat</button></form></details>` : ''
-    return shell('Valvonta', `<p><a href="/#${canAdmin ? (user.roles.includes('johto') ? 'johto' : 'vastuu') : 'huolto'}">← Takaisin sovellukseen</a></p><h1>Mökkien valvonta</h1>
+    return shell('Valvonta', `<p><a href="/#${canAdmin ? (user.roles.includes('johto') ? 'johto' : 'vastuu') : 'huolto'}">← Takaisin</a></p><h1>Mökkien valvonta</h1>
 <p class="muted">Anturit kertovat, jos mökki on liian kylmä, lattialla on vettä tai ovi jää auki.</p>
 ${msg ? `<p class="ok" role="status">${esc(msg)}</p>` : ''}${err ? `<p class="err" role="alert">${esc(err)}</p>` : ''}
 <div class="card push" id="push" data-key="${esc(vapid.pub)}" data-on="${mine ? 1 : 0}"><b>🔔 Hälytykset puhelimeen</b><p class="muted" data-msg>${mine ? 'Hälytykset tulevat ainakin yhteen laitteeseesi.' : 'Ota käyttöön, niin puhelin hälyttää heti, vaikka sovellus olisi kiinni.'}</p><div class="sendrow"><button type="button" data-push-on>Ota hälytykset käyttöön tässä puhelimessa</button>${mine ? '<button type="button" class="sec" data-push-test>Lähetä testihälytys</button>' : ''}</div></div>

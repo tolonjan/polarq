@@ -255,7 +255,7 @@ function usersPage(req, me, msg = '', err = '', invite = null) {
   const users = q.users.all().map(u => ({ ...u, roles: JSON.parse(u.roles) }))
   const tradeBoxes = sel => `<fieldset><legend>Korjaajan ammatit</legend><small class="muted">Koskee Korjaaja-roolia. Agentti ohjaa viat näiden mukaan.</small><div class="roles">${Object.entries(TRADES).map(([k, v]) => `<label class="chk"><input type="checkbox" name="trades" value="${k}" ${sel.includes(k) ? 'checked' : ''}><span><b>${v}</b></span></label>`).join('')}</div></fieldset>`
   const boxes = (sel, name = 'roles') => Object.entries(ROLES).map(([k, v]) => `<label class="chk"><input type="checkbox" name="${name}" value="${k}" ${sel.includes(k) ? 'checked' : ''}><span><b>${v}</b><small>${ROLE_HELP[k]}</small></span></label>`).join('')
-  return shell('Käyttäjät', `<p><a href="/#johto">← Takaisin sovellukseen</a></p><h1>Käyttäjät</h1>
+  return shell('Käyttäjät', `<p><a href="/#johto">← Takaisin</a></p><h1>Käyttäjät</h1>
 ${msg ? `<p class="ok" role="status">${esc(msg)}</p>` : ''}${err ? `<p class="err" role="alert">${esc(err)}</p>` : ''}
 ${invite ? inviteBox(req, invite.user, invite.token) : ''}
 <div class="card"><h2>Kutsu uusi käyttäjä</h2><form method="post" action="/kayttajat">
