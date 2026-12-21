@@ -45,6 +45,21 @@ Johto ja vastuuhenkilö näkevät ylävalikossa **Agentit**-painikkeen. Agentit 
 
 Tekoälyavaimella tulevat lisäksi viestien käännökset, viikkoraportin yhteenveto ja **Kysy PolarQ:lta** -kenttä.
 
+## Mökkien valvonta (`/valvonta`)
+
+Huolto, vastuuhenkilö ja johto näkevät ylävalikossa **🔔 Valvonta** -painikkeen, joka muuttuu punaiseksi hälytyksen aikana.
+
+| Hälytys | Milloin |
+|---|---|
+| Mökki on liian kylmä | Lämpötila alle 8 °C tyhjässä mökissä (putket) tai alle 18 °C kun vieras on paikalla |
+| Vesivuoto | Vuotoanturi havaitsee vettä, heti |
+| Ovi jäi auki | Ovi on ollut auki yli 10 minuuttia |
+| Anturi ei vastaa | Lämpöanturi ei ole lähettänyt lukemaa 12 tuntiin |
+
+Rajat muutetaan sivulla. Vesivuoto ja kylmä mökki kirjataan myös mökin viaksi, jolloin Mökkien huolto -agentti ehdottaa tekijää ja valmiin WhatsApp-viestin. Hälytys tulee puhelimeen (Web Push), kun käyttäjä painaa sivulla "Ota hälytykset käyttöön tässä puhelimessa". iPhonessa PolarQ pitää ensin lisätä Koti-valikkoon. Kuittaamattomasta hälytyksestä muistutetaan puolen tunnin välein (enintään 3 kertaa).
+
+Anturit: jokaisella anturilla on salainen osoite `/anturi/<koodi>`. Esimerkiksi Shelly H&T, Flood ja Door/Window lähettävät sinne lukeman (Actions tai Webhooks): `?temp=21.5`, `?leak=1` / `?leak=0`, `?door=open` / `?door=closed`. GET, lomake ja JSON (`{"temp": 21.5}`) käyvät. VAPID-avaimet luodaan tietokantaan automaattisesti; `VAPID_SUBJECT` (valinnainen) on yhteystieto push-palveluille.
+
 ## Asetukset (ympäristömuuttujat)
 
 | Muuttuja | Merkitys |
