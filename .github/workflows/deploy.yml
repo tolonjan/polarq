@@ -1,0 +1,17 @@
+# Starts a Render deploy after every push to main.
+# Needs the repository secret RENDER_DEPLOY_HOOK (Render > polarq > Settings > Deploy Hook).
+name: Julkaise Renderiin
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Käynnistä Render-julkaisu
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "RENDER_DEPLOY_HOOK puuttuu: lisää se GitHubin Settings > Secrets and variables > Actions"; exit 1; fi
+          curl -fsS -X POST "$HOOK" -o /dev/null && echo "Julkaisu käynnistetty"
