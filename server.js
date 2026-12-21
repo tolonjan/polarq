@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { setupAgents } from './agents.js'
 import { setupMonitor, KINDS } from './monitor.js'
 import { setupLocks, localTime } from './locks.js'
+import { setupReviews, WIDGET } from './reviews.js'
 import { setupCabinOps, TRADES } from './cabinops.js'
 
 const ROOT = dirname(fileURLToPath(import.meta.url))
@@ -328,6 +329,8 @@ setInterval(() => { try { monitor.tick() } catch (e) { console.error('monitor', 
 const locks = setupLocks({ getDoc: agents.get, putDoc: (col, id, data) => { q.putDoc.run(col, id, JSON.stringify(data), null, Date.now()); if (COLS.includes(col)) broadcast(col, id, data, null) }, colList: agents.colList, monitor })
 const syncLocks = () => locks.sync().catch(e => console.error('yale', e.message))
 if (locks.on) { setTimeout(syncLocks, 5000); setInterval(syncLocks, 5 * 60000) }
+const reviews = setupReviews({ getDoc: agents.get, putDoc: agents.putDoc, colList: agents.colList, onWeak: () => setTimeout(() => agents.runAll('vieraat').catch(e => console.error('agents', e)), 300) })
+try { reviews.seedSample() } catch (e) { console.error('reviews sample', e) }
 const canMonitor = u => !!u && u.roles.some(r => ['johto', 'vastuu', 'huolto', 'korjaaja'].includes(r))
 const origin = req => (SECURE ? 'https://' : 'http://') + req.headers.host
 
@@ -624,13 +627,25 @@ const server = http.createServer(async (req, res) => {
     const fm = p.match(/^\/palaute\/([a-f0-9]{18})$/)
     if (fm) {
       const H = { 'Cache-Control': 'no-store' }
-      if (m === 'GET') { const h = agents.feedbackPage(shell, fm[1]); return h ? send(res, 200, 'text/html; charset=utf-8', h, H) : send(res, 404, 'text/html; charset=utf-8', shell('Ei löytynyt', '<div class="card narrow"><h1>Linkki ei ole voimassa</h1></div>')) }
-      const l = agents.get('fblink', fm[1]); if (!l) return send(res, 404, 'text/plain', 'Ei löytynyt')
+      if (m === 'GET') { const h = reviews.form(shell, fm[1]); return h ? send(res, 200, 'text/html; charset=utf-8', h, H) : send(res, 404, 'text/html; charset=utf-8', shell('Ei löytynyt', '<div class="card narrow"><h1>Linkki ei ole voimassa</h1></div>')) }
+      if (!agents.get('fblink', fm[1])) return send(res, 404, 'text/plain', 'Ei löytynyt')
       if (limited('fb:' + ip(req), 10, 60 * 60000)) return send(res, 429, 'text/plain', 'Odota hetki.')
-      const f = await form(req), stars = Number(f.get('stars'))
-      if (!(stars >= 1 && stars <= 5)) return send(res, 400, 'text/html; charset=utf-8', agents.feedbackPage(shell, fm[1], false, 'Valitse tähdet.'))
-      agents.putDoc('feedback', 'f' + randomBytes(6).toString('hex'), { stars, text: String(f.get('text') || '').trim().slice(0, 1000), what: l.what, link: fm[1], at: Date.now() })
-      return send(res, 200, 'text/html; charset=utf-8', agents.feedbackPage(shell, fm[1], true), H)
+      const r = reviews.submit(fm[1], await form(req))
+      if (r.err) return send(res, 400, 'text/html; charset=utf-8', reviews.form(shell, fm[1], r.err), H)
+      return send(res, 200, 'text/html; charset=utf-8', reviews.thanks(shell, r.fb), H)
+    }
+    // Reviews for the company's own website (public, any origin may read)
+    if (p === '/api/arviot' && m === 'GET') return json(res, 200, reviews.publicList(), { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300' })
+    if (p === '/arviot.js' && m === 'GET') return send(res, 200, 'text/javascript; charset=utf-8', WIDGET, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=3600', 'Cross-Origin-Resource-Policy': 'cross-origin' })
+    if (p === '/arviot' || p === '/arviot/esikatselu') {
+      if (!user) return redirect(res, '/kirjaudu')
+      if (!canAgents(user)) return send(res, 403, 'text/html; charset=utf-8', shell('Ei oikeutta', '<div class="card narrow"><h1>Ei oikeutta</h1><p>Arviot näkyvät johdolle ja vastuuhenkilölle.</p><p><a href="/">Takaisin</a></p></div>'))
+      const H = { 'Cache-Control': 'no-store' }
+      if (p === '/arviot/esikatselu') return send(res, 200, 'text/html; charset=utf-8', `<!doctype html><html lang="fi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Esikatselu</title></head><body style="margin:0;background:#fff;color:#222;font-family:Georgia,serif"><div style="padding:40px 20px;text-align:center;background:#eef2f5">Esimerkki nettisivustasi. Arviolaatikko näkyy alla.</div><div id="polarq-arviot"></div><footer style="padding:30px 20px;background:#1d2733;color:#fff;text-align:center">Alatunniste</footer><script src="/arviot.js"></script></body></html>`, H)
+      const view = o => send(res, o.err ? 400 : 200, 'text/html; charset=utf-8', reviews.page({ shell, origin: baseUrl(req), ...o }), H)
+      if (m === 'GET') return view({})
+      const f = await form(req)
+      return view(reviews.post(String(f.get('op') || ''), f))
     }
 
     /* ---------- data API ---------- */

@@ -510,6 +510,16 @@ export function setupAgents({ db, putDoc, askAI, aiOn, cabinOps }) {
     for (const gr of S.L('groups').filter(g => g.status === 'arrived' && g.eta && now - g.eta < DAY)) {
       drafts.push(feedbackDraft(S, 'ryhma-' + gr._id, gr.name, '', company, gr.guide))
     }
+    const shareMin = (S.set('settings', 'reviews').shareMin) || 4
+    for (const f of S.L('feedback').filter(f => f.stars < shareMin && !f.handledAt && now - f.at < 14 * DAY && !f.sample)) {
+      drafts.push({
+        id: 'heikko-' + f._id, title: `Heikko arvio ${f.stars}/5: ${f.what || 'vieras'}`, level: f.stars <= 2 ? 'risk' : 'warn',
+        summary: f.text ? `"${f.text.slice(0, 300)}"` : 'Vieras ei kirjoittanut kommenttia.',
+        sections: [{ h: 'Ehdotus', items: ['Ota yhteyttä vieraaseen tänään ja kysy, mitä voimme korjata', 'Korjaa syy: tee tarvittaessa vika tai tehtävä huoltoon', `Arvio ${dm(f.at)}${f.name ? ', ' + f.name : ''}`] }],
+        approveLabel: 'Merkitse käsitellyksi', approveHelp: 'Arvio ei näy nettisivulla. Merkitse käsitellyksi, kun olet ollut yhteydessä vieraaseen.',
+        payload: { feedback: f._id }
+      })
+    }
     const fb = S.L('feedback').filter(f => f.at > now - 30 * DAY)
     const avg = fb.length ? (fb.reduce((a, f) => a + f.stars, 0) / fb.length).toFixed(1) : null
     return { status: `${waiting.length} odottaa · palautteita 30 pv: ${fb.length}${avg ? ', keskiarvo ' + avg + '/5' : ''}`, drafts }
@@ -666,6 +676,7 @@ export function setupAgents({ db, putDoc, askAI, aiOn, cabinOps }) {
       for (const it of d.payload.items) { const x = get(it.col, it.id); if (x && (x.status === 'open')) putDoc(it.col, it.id, it.col === 'rreq' ? { ...x, status: 'ack', ackAt: Date.now(), ackBy: u.name } : { ...x, status: 'working', assignee: x.assignee || u.name }) }
       return 'Pyynnöt otettu hoitoon.'
     },
+    heikko(d, u) { const f = get('feedback', d.payload.feedback); if (f) putDoc('feedback', d.payload.feedback, { ...f, handledAt: Date.now(), handledBy: u.name }); return 'Arvio merkitty käsitellyksi.' },
     palaute(d) { putDoc('fblink', d.payload.token, { what: d.payload.what, key: d.payload.key, at: Date.now() }); return 'Palautelinkki on auki.' },
     viikko() { return 'Merkitty luetuksi.' }
   }
