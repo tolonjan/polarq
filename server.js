@@ -12,6 +12,7 @@ import { setupMonitor, KINDS } from './monitor.js'
 import { setupLocks, localTime } from './locks.js'
 import { setupReviews, WIDGET } from './reviews.js'
 import { setupCabinOps, TRADES } from './cabinops.js'
+import { setupVetLink, isVetFault } from './vetlink.js'
 
 const ROOT = dirname(fileURLToPath(import.meta.url))
 const DATA_DIR = process.env.DATA_DIR || join(ROOT, 'data')
@@ -308,8 +309,9 @@ const putAny = (col, id, data) => { q.putDoc.run(col, id, JSON.stringify(data), 
 const listUsers = () => q.users.all().map(u => ({ ...u, roles: JSON.parse(u.roles), trades: JSON.parse(u.trades || '[]') }))
 const cabinOps = setupCabinOps({ db, putDoc: putAny, users: listUsers })
 try { cabinOps.seedSample() } catch (e) { console.error('cabin sample', e) }
+const vetLink = setupVetLink({ getDoc: (c, i) => agents.get(c, i), putDoc: (c, i, d) => putAny(c, i, d), colList: c => agents.colList(c) })
 const agents = setupAgents({
-  db, aiOn: !!AI_KEY, askAI, cabinOps,
+  db, aiOn: !!AI_KEY, askAI, cabinOps, vetLink,
   putDoc: (col, id, data) => { q.putDoc.run(col, id, JSON.stringify(data), null, Date.now()); if (COLS.includes(col)) broadcast(col, id, data, null) }
 })
 try { agents.seedSample() } catch (e) { console.error('agent sample', e) }
@@ -513,6 +515,12 @@ const server = http.createServer(async (req, res) => {
         agents.putDoc('settings', 'agents', { ...cfg(), place: String(f.get('place') || '').trim().slice(0, 60), coldLimit: num('coldLimit', -30), windLimit: num('windLimit', 15), pricePerDay: num('pricePerDay', 250), deductible: num('deductible', 800) })
         await agents.runAll(); return view({ tab: 'agentit', msg: 'Asetukset tallennettu ja agentit ajettu.' })
       }
+      if (op === 'vet') {
+        const vet = String(f.get('vet') || '').trim().slice(0, 60), vetPhone = String(f.get('vetPhone') || '').replace(/[^0-9+ ]/g, '').trim().slice(0, 30)
+        if (!vet || vetPhone.replace(/\D/g, '').length < 6) return view({ tab: '', err: 'Anna eläinlääkärin nimi ja puhelinnumero.' })
+        agents.putDoc('settings', 'staff', { ...(agents.get('settings', 'staff') || {}), vet, vetPhone })
+        await agents.runAll('elaimet'); return view({ tab: '', msg: `Eläinlääkäri tallennettu: ${vet}.` })
+      }
       if (op === 'wx') {
         agents.putDoc('settings', 'agents', { ...cfg(), weather: { day: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Helsinki' }).format(Date.now()), min: num('min'), wind: num('wind'), by: user.name } })
         await agents.runAll(); return view({ tab: 'agentit', msg: 'Sää kirjattu ja agentit ajettu.' })
@@ -623,6 +631,22 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/agents' && m === 'GET') return json(res, 200, canAgents(user) ? { pending: agents.pendingCount() } : { pending: 0 })
 
+    // Veterinarian partner link (public, secret token from the Eläinten hyvinvointi agent)
+    const vm = p.match(/^\/elainlaakari\/([a-f0-9]{18})(\/kuva)?$/)
+    if (vm) {
+      const H = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' }
+      const gone = () => send(res, 404, 'text/html; charset=utf-8', shell('Ei voimassa', '<div class="card narrow"><h1>Linkki ei ole voimassa</h1><p>Tapaus on jo hoidettu tai linkki on vanhentunut.</p></div>'), H)
+      if (vm[2]) {
+        const id = m === 'GET' && vetLink.photoId(vm[1]), b = id && q.getBlob.get(id)
+        return b ? send(res, 200, b.type, Buffer.from(b.data), { 'Cache-Control': 'private, no-store' }) : send(res, 404, 'text/plain', 'Ei kuvaa')
+      }
+      if (m === 'GET') { const h = vetLink.page(shell, vm[1]); return h ? send(res, 200, 'text/html; charset=utf-8', h, H) : gone() }
+      if (!vetLink.open(vm[1])) return gone()
+      if (limited('vet:' + ip(req), 30, 60 * 60000)) return send(res, 429, 'text/plain', 'Odota hetki.')
+      const r = vetLink.post(vm[1], await form(req))
+      agents.runAll('elaimet').catch(e => console.error('agents', e))
+      return send(res, r.err ? 400 : 200, 'text/html; charset=utf-8', vetLink.page(shell, vm[1], r.msg, r.err) || shell('Kiitos', `<div class="card narrow"><h1>${r.msg || 'Kiitos'}</h1></div>`), H)
+    }
     // Guest feedback (public, link from the Vieraiden palvelu agent)
     const fm = p.match(/^\/palaute\/([a-f0-9]{18})$/)
     if (fm) {
@@ -693,6 +717,7 @@ const server = http.createServer(async (req, res) => {
       q.putDoc.run(col, id, JSON.stringify(data), dev, Date.now())
       broadcast(col, id, data, dev)
       if (col === 'cabins' && locks.on) setTimeout(syncLocks, 1000)
+      if (col === 'faults' && isVetFault(data) && !existing) setTimeout(() => agents.runAll('elaimet').catch(e => console.error('agents', e)), 500)
       return json(res, 200, { ok: true })
     }
     if (p === '/api/blob' && m === 'POST') {

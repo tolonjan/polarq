@@ -3,6 +3,7 @@
 // Every agent works without AI. With ANTHROPIC_API_KEY set, guest messages get more
 // languages, the weekly report gets a short summary and management can ask questions.
 import { randomBytes } from 'node:crypto'
+import { isVetFault } from './vetlink.js'
 
 const DAY = 86400000
 const TZ = 'Europe/Helsinki'
@@ -38,7 +39,7 @@ export const AGENTS = [
 const AG = Object.fromEntries(AGENTS.map(a => [a.id, a]))
 export const AGENT_COLS = ['agent', 'agentrun', 'staff', 'stock', 'work', 'health', 'costs', 'feedback', 'fblink']
 
-export function setupAgents({ db, putDoc, askAI, aiOn, cabinOps }) {
+export function setupAgents({ db, putDoc, askAI, aiOn, cabinOps, vetLink }) {
   const qAll = db.prepare('SELECT col, id, data FROM docs')
   const qGet = db.prepare('SELECT data FROM docs WHERE col = ? AND id = ?')
   const qCol = db.prepare('SELECT id, data FROM docs WHERE col = ?')
@@ -238,7 +239,12 @@ export function setupAgents({ db, putDoc, askAI, aiOn, cabinOps }) {
 
   // Cabin maintenance: right person for each fault, turnovers, cold cabins
   const qPhones = db.prepare('SELECT name, phone FROM users')
-  const phoneOf = name => { const r = qPhones.all().find(u => u.name === name); return r && r.phone ? String(r.phone).replace(/[^0-9]/g, '').replace(/^0/, '358') : '' }
+  const phoneOf = name => {
+    const st = get('settings', 'staff') || {}
+    const r = qPhones.all().find(u => u.name === name)
+    const raw = r && r.phone ? r.phone : (st.vetPhone && name === (st.vet || 'Eläinlääkäri') ? st.vetPhone : '')
+    return raw ? String(raw).replace(/[^0-9+]/g, '').replace(/^\+/, '').replace(/^0/, '358') : ''
+  }
   function whoFixes(S, f) {
     if (cabinOps) return cabinOps.whoFixes((f.items || []).join(' ') + ' ' + (f.note || '')).who
     return ((S.set('settings', 'staff').maint || [])[0]) || 'Huolto'
@@ -440,12 +446,29 @@ export function setupAgents({ db, putDoc, askAI, aiOn, cabinOps }) {
         id: 'terveys-' + ymd(now), title: `Eläinlääkärille: ${due.length} rokotusta tai madotusta${late.length ? `, ${late.length} myöhässä` : ''}`, level: late.length ? 'risk' : 'info',
         summary: `Muistutukset menevät eläinlääkärille (${vet}).`,
         sections: [{ h: 'Erääntyvät', items: due.sort((a, b) => Date.parse(a.due) - Date.parse(b.due)).map(h => `${h.what}: ${nm(h)} ${Date.parse(h.due) < now ? 'myöhässä, eräpäivä' : 'viimeistään'} ${dm(Date.parse(h.due))}`) }],
+        links: [{ label: 'Lähetä lista WhatsAppilla: ' + vet, vetPhone: true, wa: { to: vet, text: `Hei! ${(S.set('settings', 'company').name || 'Meillä')} erääntyvät hoidot:\n${due.sort((a, b) => Date.parse(a.due) - Date.parse(b.due)).map(h => `${h.what}: ${nm(h)} viimeistään ${dm(Date.parse(h.due))}`).join('\n')}\nSopisiko käynti?` } }],
         approveLabel: 'Hyväksy: muistutus eläinlääkärille', approveHelp: `Eläinlääkärin (${vet}) tehtävälistaan tulee tehtävä jokaisesta eläimestä.`,
         payload: { items: due.map(h => ({ health: h._id, asset: h.asset, what: h.what, due: h.due })), vet }
       })
     }
+    const sick = vetLink ? S.L('faults').filter(f => isVetFault(f) && f.status !== 'done' && !f.vetSentAt && !f.vetAckAt) : []
+    for (const f of sick) {
+      const a = (S.D.assets || {})[f.sled] || {}, nm = `${a.name || f.sled}${a.name ? ' (' + f.sled + ')' : ''}`
+      const what = (f.items || []).map(i => i.replace(/^Terveyshuomio:\s*/, '')).join(', ')
+      const token = vetLink.ensure(f._id)
+      const text = `Hei! ${(S.set('settings', 'company').name || 'Meillä')} tarvitsee eläinlääkäriä: ${nm}. Havainto: ${what}.${f.note ? ' ' + f.note : ''}${f.sev === 'high' ? ' Eläin on lepotauolla.' : ''} Tiedot${f.photoId ? ', kuva' : ''} ja kuittaus: {ORIGIN}/elainlaakari/${token}`
+      drafts.push({
+        id: 'elvet-' + f._id, title: `Eläinlääkärille: ${nm}, ${what}`, level: f.sev === 'high' ? 'risk' : 'warn',
+        summary: `Ilmoitti ${f.by || ''} ${dm(f.at)} klo ${hm(f.at)}. Lähetä eläinlääkärille (${vet}) WhatsAppilla. Linkin kautta hän näkee tiedot ja kuvan, ottaa tapauksen hoitoon ja kirjoittaa hoito-ohjeen ilman tunnuksia.`,
+        sections: [{ h: 'Havainto', items: [what, f.note || ''].filter(Boolean) }],
+        copy: [{ label: 'Viesti eläinlääkärille', text, origin: true }],
+        links: [{ label: 'Lähetä WhatsAppilla: ' + vet, wa: { to: vet, text }, vetPhone: true }],
+        approveLabel: 'Merkitse lähetetyksi', approveHelp: 'Paina tätä, kun viesti on lähetetty. Näet sovelluksessa, kun eläinlääkäri ottaa tapauksen hoitoon.',
+        payload: { fault: f._id, token }
+      })
+    }
     const n = S.L('assets').filter(a => LIMIT[a.type]).length
-    return { status: `${n} eläintä seurannassa · ${tired.length} väsynyttä · ${due.length} terveysmuistutusta.`, drafts }
+    return { status: `${n} eläintä seurannassa · ${tired.length} väsynyttä · ${due.length} terveysmuistutusta · ${sick.length} odottaa eläinlääkärille lähetystä.`, drafts }
   }
 
   // 8. Onboarding and qualifications
@@ -676,6 +699,7 @@ export function setupAgents({ db, putDoc, askAI, aiOn, cabinOps }) {
       for (const it of d.payload.items) { const x = get(it.col, it.id); if (x && (x.status === 'open')) putDoc(it.col, it.id, it.col === 'rreq' ? { ...x, status: 'ack', ackAt: Date.now(), ackBy: u.name } : { ...x, status: 'working', assignee: x.assignee || u.name }) }
       return 'Pyynnöt otettu hoitoon.'
     },
+    elvet(d, u) { const f = get('faults', d.payload.fault); if (f) putDoc('faults', d.payload.fault, { ...f, vetSentAt: Date.now(), vetSentBy: u.name }); return 'Merkitty lähetetyksi. Eläinlääkärin kuittaus näkyy vian tiedoissa.' },
     heikko(d, u) { const f = get('feedback', d.payload.feedback); if (f) putDoc('feedback', d.payload.feedback, { ...f, handledAt: Date.now(), handledBy: u.name }); return 'Arvio merkitty käsitellyksi.' },
     palaute(d) { putDoc('fblink', d.payload.token, { what: d.payload.what, key: d.payload.key, at: Date.now() }); return 'Palautelinkki on auki.' },
     viikko() { return 'Merkitty luetuksi.' }
@@ -732,7 +756,13 @@ export function setupAgents({ db, putDoc, askAI, aiOn, cabinOps }) {
     const a = AG[d.agent] || {}, [ln, lc] = LEVEL[d.level] || LEVEL.info
     const copies = (d.copy || []).map(c => { const t = (c.link ? c.text.replace('{LINK}', origin + '/palaute/' + d.payload.token) : c.text).replace(/\{ORIGIN\}/g, origin); return `<div class="cp"><div class="cph"><b>${esc(c.label)}</b><button type="button" class="sec small" data-copy>Kopioi</button></div><textarea readonly rows="${Math.min(8, t.split('\n').length + 1)}">${esc(t)}</textarea></div>` }).join('')
     const links = (d.links || []).map(l => {
-      if (l.wa) { const ph = phoneOf(l.wa.to); return `<a class="btn wa small" target="_blank" rel="noopener" href="${esc('https://wa.me/' + ph + '?text=' + encodeURIComponent(l.wa.text.replace(/\{ORIGIN\}/g, origin)))}">${esc(l.label)}</a>${ph ? '' : `<small>${esc(l.wa.to)}: ei puhelinnumeroa. Lisää se Käyttäjät ja roolit -sivulla, niin viesti menee suoraan hänelle.</small>`}` }
+      if (l.wa) {
+        const ph = phoneOf(l.wa.to), st = get('settings', 'staff') || {}
+        const btn = `<a class="btn wa small" target="_blank" rel="noopener" href="${esc('https://wa.me/' + ph + '?text=' + encodeURIComponent(l.wa.text.replace(/\{ORIGIN\}/g, origin)))}">${esc(l.label)}</a>`
+        if (ph) return btn
+        if (l.vetPhone) return `<form method="post" action="/agentit" class="vetph"><input type="hidden" name="op" value="vet"><input name="vet" value="${esc(st.vet || '')}" placeholder="Eläinlääkärin nimi" maxlength="60" required><input name="vetPhone" type="tel" placeholder="Puhelin, esim. 040 123 4567" maxlength="30" required><button class="sec small">Tallenna eläinlääkäri</button></form><small>Tallenna eläinlääkärin puhelinnumero kerran, niin WhatsApp-viesti menee suoraan hänelle.</small>`
+        return btn + `<small>${esc(l.wa.to)}: ei puhelinnumeroa. Lisää se Käyttäjät ja roolit -sivulla, niin viesti menee suoraan hänelle.</small>`
+      }
       return `<a class="btn sec small" href="${esc(l.href)}">${esc(l.label)}</a>`
     }).join('')
     const done = d.status !== 'new'
