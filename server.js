@@ -7,6 +7,7 @@ import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypt
 import { readFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { setupAgents } from './agents.js'
 
 const ROOT = dirname(fileURLToPath(import.meta.url))
 const DATA_DIR = process.env.DATA_DIR || join(ROOT, 'data')
@@ -293,6 +294,18 @@ async function askAI(prompt) {
   return (d.content || []).filter(c => c.type === 'text').map(c => c.text).join('')
 }
 
+/* ---------- agents ---------- */
+const agents = setupAgents({
+  db, aiOn: !!AI_KEY, askAI,
+  putDoc: (col, id, data) => { q.putDoc.run(col, id, JSON.stringify(data), null, Date.now()); if (COLS.includes(col)) broadcast(col, id, data, null) }
+})
+try { agents.seedSample() } catch (e) { console.error('agent sample', e) }
+const runAgents = () => agents.runAll().catch(e => console.error('agents', e))
+setTimeout(runAgents, 3000)
+setInterval(runAgents, 30 * 60000)
+const canAgents = u => !!u && u.roles.some(r => r === 'johto' || r === 'vastuu')
+const origin = req => (SECURE ? 'https://' : 'http://') + req.headers.host
+
 /* ---------- request handling ---------- */
 const server = http.createServer(async (req, res) => {
   try {
@@ -303,7 +316,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/healthz') return send(res, 200, 'text/plain', 'ok')
 
     // Static assets
-    const st = { '/pq.js': 'pq.js', '/sw.js': 'sw.js', '/pages.css': 'pages.css', '/manifest.webmanifest': 'manifest.webmanifest' }[p] || (/^\/icons\/[a-z0-9-]+\.(png|svg)$/.test(p) ? p.slice(1) : null)
+    const st = { '/agentit.js': 'agentit.js', '/pq.js': 'pq.js', '/sw.js': 'sw.js', '/pages.css': 'pages.css', '/manifest.webmanifest': 'manifest.webmanifest' }[p] || (/^\/icons\/[a-z0-9-]+\.(png|svg)$/.test(p) ? p.slice(1) : null)
     if (st && m === 'GET') {
       const extra = { 'Cache-Control': st.startsWith('icons/') ? 'public, max-age=604800' : 'no-cache' }
       if (st === 'sw.js') extra['Service-Worker-Allowed'] = '/'
@@ -405,6 +418,84 @@ const server = http.createServer(async (req, res) => {
       }
       if (op === 'del' && un !== user.username) { q.delUser.run(un); q.delUserSessions.run(un); return page('Poistettu: ' + target.name) }
       return page('', 'Tuntematon toiminto.')
+    }
+
+    // Agents (Johto and Vastuuhenkilö)
+    if (p === '/agentit' || p.startsWith('/agentit/')) {
+      if (!user) return redirect(res, '/kirjaudu')
+      if (!canAgents(user)) return send(res, 403, 'text/html; charset=utf-8', shell('Ei oikeutta', '<div class="card narrow"><h1>Ei oikeutta</h1><p>Agentit näkyvät johdolle ja vastuuhenkilölle.</p><p><a href="/">Takaisin</a></p></div>'))
+      const H = { 'Cache-Control': 'no-store' }
+      const dmatch = p.match(/^\/agentit\/doc\/([A-Za-z0-9_.-]{1,120})$/)
+      if (dmatch && m === 'GET') {
+        const d = agents.get('agent', dmatch[1])
+        return d ? send(res, 200, 'text/html; charset=utf-8', agents.docPage(d), H) : send(res, 404, 'text/plain', 'Ei löytynyt')
+      }
+      if (p !== '/agentit') return send(res, 404, 'text/plain', 'Ei löytynyt')
+      const tab = url.searchParams.get('t') || ''
+      const view = o => send(res, o.err ? 400 : 200, 'text/html; charset=utf-8', agents.page({ user, shell, origin: origin(req), tab, ...o }), H)
+      if (m === 'GET') return view({ tab: ['agentit', 'tiedot', 'historia'].includes(tab) ? tab : '' })
+      const f = await form(req), op = f.get('op'), id = String(f.get('id') || '')
+      const num = (k, d = 0) => { const n = Number(f.get(k)); return Number.isFinite(n) ? n : d }
+      if (op === 'ok' || op === 'skip') { const r = agents.decide(id, op === 'ok', user); return view({ tab: '', msg: r.msg, err: r.err }) }
+      if (op === 'ask') {
+        const question = String(f.get('q') || '').trim().slice(0, 300)
+        if (!question) return view({ tab: '' })
+        if (limited('ask:' + user.username, 60, 60 * 60000)) return view({ tab: '', err: 'Liian monta kysymystä tunnin sisällä.' })
+        try { return view({ tab: '', question, answer: await agents.ask(question) }) } catch (e) { return view({ tab: '', question, err: 'Tekoäly ei vastannut. Yritä hetken päästä.' }) }
+      }
+      const cfg = () => agents.get('settings', 'agents') || {}
+      if (op === 'run') { await agents.runAll(String(f.get('agent') || '')); return view({ tab: 'agentit', msg: 'Agentti ajettu.' }) }
+      if (op === 'toggle') {
+        const a = String(f.get('agent') || ''), c = cfg(), off = new Set(c.off || [])
+        off.has(a) ? off.delete(a) : off.add(a)
+        agents.putDoc('settings', 'agents', { ...c, off: [...off] }); return view({ tab: 'agentit', msg: 'Tallennettu.' })
+      }
+      if (op === 'cfg') {
+        agents.putDoc('settings', 'agents', { ...cfg(), place: String(f.get('place') || '').trim().slice(0, 60), coldLimit: num('coldLimit', -30), windLimit: num('windLimit', 15), pricePerDay: num('pricePerDay', 250), deductible: num('deductible', 800) })
+        await agents.runAll(); return view({ tab: 'agentit', msg: 'Asetukset tallennettu ja agentit ajettu.' })
+      }
+      if (op === 'wx') {
+        agents.putDoc('settings', 'agents', { ...cfg(), weather: { day: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Helsinki' }).format(Date.now()), min: num('min'), wind: num('wind'), by: user.name } })
+        await agents.runAll(); return view({ tab: 'agentit', msg: 'Sää kirjattu ja agentit ajettu.' })
+      }
+      if (op === 'stock') {
+        const s = agents.get('stock', id); if (!s) return view({ tab: 'tiedot', err: 'Tuotetta ei löytynyt.' })
+        let qty = num('qty', s.qty); const upd = { ...s, qty }
+        if (f.get('recv')) { upd.qty = qty + (s.orderedQty || 0); delete upd.orderedAt; delete upd.orderedQty }
+        agents.putDoc('stock', id, upd); await agents.runAll('varasto'); return view({ tab: 'tiedot', msg: `${s.name}: saldo ${upd.qty} ${s.unit || ''}` })
+      }
+      if (op === 'addstock') {
+        const name = String(f.get('name') || '').trim().slice(0, 80); if (!name) return view({ tab: 'tiedot', err: 'Anna nimi.' })
+        agents.putDoc('stock', 's' + randomBytes(5).toString('hex'), { name, supplier: String(f.get('supplier') || '').trim().slice(0, 80), email: String(f.get('email') || '').trim().slice(0, 120), qty: num('qty'), min: num('min'), max: num('max') || num('min') * 3, unit: String(f.get('unit') || 'kpl').slice(0, 20) })
+        await agents.runAll('varasto'); return view({ tab: 'tiedot', msg: 'Lisätty: ' + name })
+      }
+      if (op === 'cert') {
+        const s = agents.get('staff', id), cert = String(f.get('cert') || '').trim().slice(0, 80), until = String(f.get('until') || '')
+        if (!s || !cert || !/^\d{4}-\d{2}-\d{2}$/.test(until)) return view({ tab: 'tiedot', err: 'Tarkista kortti ja päivämäärä.' })
+        const certs = (s.certs || []).filter(c => c.name !== cert).concat({ name: cert, until })
+        agents.putDoc('staff', id, { ...s, certs })
+        await agents.runAll('kortit'); return view({ tab: 'tiedot', msg: `${s.name}: ${cert} voimassa ${until.split('-').reverse().join('.')} asti` })
+      }
+      if (op === 'addstaff') {
+        const name = String(f.get('name') || '').trim().slice(0, 60); if (!name) return view({ tab: 'tiedot', err: 'Anna nimi.' })
+        agents.putDoc('staff', 'p' + randomBytes(5).toString('hex'), { name, role: String(f.get('role') || 'opas').trim().slice(0, 30), start: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Helsinki' }).format(Date.now()), certs: [], ...(f.get('new') ? { onboarded: false } : {}) })
+        await agents.runAll('kortit'); return view({ tab: 'tiedot', msg: 'Lisätty: ' + name })
+      }
+      return view({ tab: '', err: 'Tuntematon toiminto.' })
+    }
+    if (p === '/api/agents' && m === 'GET') return json(res, 200, canAgents(user) ? { pending: agents.pendingCount() } : { pending: 0 })
+
+    // Guest feedback (public, link from the Vieraiden palvelu agent)
+    const fm = p.match(/^\/palaute\/([a-f0-9]{18})$/)
+    if (fm) {
+      const H = { 'Cache-Control': 'no-store' }
+      if (m === 'GET') { const h = agents.feedbackPage(shell, fm[1]); return h ? send(res, 200, 'text/html; charset=utf-8', h, H) : send(res, 404, 'text/html; charset=utf-8', shell('Ei löytynyt', '<div class="card narrow"><h1>Linkki ei ole voimassa</h1></div>')) }
+      const l = agents.get('fblink', fm[1]); if (!l) return send(res, 404, 'text/plain', 'Ei löytynyt')
+      if (limited('fb:' + ip(req), 10, 60 * 60000)) return send(res, 429, 'text/plain', 'Odota hetki.')
+      const f = await form(req), stars = Number(f.get('stars'))
+      if (!(stars >= 1 && stars <= 5)) return send(res, 400, 'text/html; charset=utf-8', agents.feedbackPage(shell, fm[1], false, 'Valitse tähdet.'))
+      agents.putDoc('feedback', 'f' + randomBytes(6).toString('hex'), { stars, text: String(f.get('text') || '').trim().slice(0, 1000), what: l.what, link: fm[1], at: Date.now() })
+      return send(res, 200, 'text/html; charset=utf-8', agents.feedbackPage(shell, fm[1], true), H)
     }
 
     /* ---------- data API ---------- */
