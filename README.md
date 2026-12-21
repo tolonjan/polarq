@@ -68,6 +68,8 @@ Huolto, vastuuhenkilö ja johto näkevät ylävalikossa **🔔 Valvonta** -paini
 
 Rajat muutetaan sivulla. Korjausta vaativat hälytykset (vuoto, kylmä, sähkökatko, lämmitys, vesi virtaa, poreamme, lumi) kirjataan myös mökin viaksi, jolloin Mökkien huolto -agentti ehdottaa tekijää ja valmiin WhatsApp-viestin. Hälytys tulee puhelimeen (Web Push), kun käyttäjä painaa sivulla "Ota hälytykset käyttöön tässä puhelimessa". iPhonessa PolarQ pitää ensin lisätä Koti-valikkoon. Kuittaamattomasta hälytyksestä muistutetaan puolen tunnin välein (enintään 3 kertaa).
 
+**Yale-älylukot:** kun `SEAM_API_KEY` on asetettu, valvontasivulla yhdistetään Yale Home -tili (Doorman L3, Linus L2 ym. Connect-sillan kanssa) ja liitetään lukot mökkeihin. Jokainen vieras saa oman 6-numeroisen koodin, joka toimii saapumisesta lähtöön + 1 h ja poistetaan, kun vieras vaihtuu. Lisäksi lukitus, avaus, lukon tila (5 min välein) ja aikarajatut koodit siivoojalle tai huollolle. Koodit eivät näy vieraan julkisella mökkisivulla.
+
 Anturit: jokaisella anturilla on salainen osoite `/anturi/<koodi>`. Esimerkiksi Shelly H&T, Flood ja Door/Window lähettävät sinne lukeman (Actions tai Webhooks): `?temp=21.5`, `?leak=1` / `?leak=0`, `?door=open` / `?door=closed`. GET, lomake ja JSON (`{"temp": 21.5}`) käyvät. VAPID-avaimet luodaan tietokantaan automaattisesti; `VAPID_SUBJECT` (valinnainen) on yhteystieto push-palveluille.
 
 ## Asetukset (ympäristömuuttujat)
@@ -79,6 +81,7 @@ Anturit: jokaisella anturilla on salainen osoite `/anturi/<koodi>`. Esimerkiksi 
 | `POLARQ_SETUP_CODE` | Koodi ensimmäisen johdon tunnuksen luontiin |
 | `ANTHROPIC_API_KEY` | Valinnainen: mökin ohjeavustaja ja ruokalistan kysymykset |
 | `AI_MODEL` | Valinnainen, oletus `claude-haiku-5-5` |
+| `SEAM_API_KEY` | Valinnainen: Yale-älylukot Seamin kautta (vieraskoodit, lukitus, avaus) |
 | `SEED=0` | Älä lataa esimerkkidataa tyhjään tietokantaan |
 | `NODE_ENV=production` | Evästeet vain https-yhteydellä |
 

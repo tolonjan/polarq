@@ -390,7 +390,7 @@ export function setupMonitor({ db, putDoc, getDoc, colList, publicUrl, onFault }
 <div class="sendrow">${a.status === 'open' ? `<form method="post" action="/valvonta"><input type="hidden" name="op" value="ack"><input type="hidden" name="id" value="${esc(a._id)}"><button>Kuittaa: hoidan tämän</button></form>` : ''}${phone ? `<a class="btn sec" href="tel:${esc(phone)}">Soita vieraalle</a>` : ''}${a.fault && canAdmin ? '<a class="btn sec" href="/agentit">Anna tekijälle</a>' : ''}</div></article>`
   }
 
-  function page({ user, shell, canAdmin, msg = '', err = '', origin = '', show = '' }) {
+  function page({ user, shell, canAdmin, msg = '', err = '', origin = '', show = '', extra = () => '' }) {
     const C = cabins(), sensors = colList('sensors'), c = cfg(), now = Date.now()
     const alarms = colList('alarms').sort((a, b) => b.at - a.at)
     const live = alarms.filter(a => a.status === 'open' || (a.status === 'ack' && !a.clearedAt)).sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || (ALARM[b.kind]?.level || 1) - (ALARM[a.kind]?.level || 1) || b.at - a.at)
@@ -423,6 +423,7 @@ ${msg ? `<p class="ok" role="status">${esc(msg)}</p>` : ''}${err ? `<p class="er
 <div class="card push" id="push" data-key="${esc(vapid.pub)}" data-on="${mine ? 1 : 0}"><b>🔔 Hälytykset puhelimeen</b><p class="muted" data-msg>${mine ? 'Hälytykset tulevat ainakin yhteen laitteeseesi.' : 'Ota käyttöön, niin puhelin hälyttää heti, vaikka sovellus olisi kiinni.'}</p><div class="sendrow"><button type="button" data-push-on>Ota hälytykset käyttöön tässä puhelimessa</button>${mine ? '<button type="button" class="sec" data-push-test>Lähetä testihälytys</button>' : ''}</div></div>
 ${live.length ? `<h2>Hälytykset nyt (${live.length})</h2>${live.filter(a => a.status === 'open' && a.clearedAt).length > 1 ? `<form method="post" action="/valvonta"><input type="hidden" name="op" value="ackcleared"><button class="sec">Kuittaa kaikki normaaliksi palautuneet (${live.filter(a => a.status === 'open' && a.clearedAt).length})</button></form>` : ''}${live.map(a => alarmCard(a, C, canAdmin)).join('')}` : '<div class="card allok"><h2>✓ Kaikki kunnossa</h2><p class="muted">Ei hälytyksiä. Tarkistus kerran minuutissa.</p></div>'}
 ${grid ? `<h2 style="margin-top:26px">Mökit</h2><div class="cabs">${grid}</div>` : `<div class="card"><h2>Ei vielä antureita</h2><p class="muted">${canAdmin ? 'Lisää ensimmäinen anturi alta.' : 'Vastuuhenkilö lisää anturit.'}</p></div>`}
+${extra({ canAdmin, cabins: C })}
 ${setup}
 ${past.length ? `<details class="card"><summary><b>Aiemmat hälytykset</b></summary>${past.map(a => `<p>${ALARM[a.kind]?.icon || ''} ${dmhm(a.at)} ${esc(a.title)}${a.ackBy ? ` · ${esc(a.ackBy)}` : ''}</p>`).join('')}</details>` : ''}
 <script src="/valvonta.js"></script>`)

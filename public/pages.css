@@ -102,3 +102,4 @@ select{display:block;width:100%;margin-top:6px;min-height:50px;padding:0 12px;bo
 code{background:#0b1120;border:1px solid var(--line);border-radius:6px;padding:1px 5px;font-size:13px;overflow-wrap:anywhere}
 .how summary,details.card>summary{cursor:pointer;color:var(--acc);font-weight:600;margin:8px 0}
 .how ol{padding-left:20px}.how li{margin:6px 0}
+.lockc{padding:16px}.lcode{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;margin:8px 0;border-radius:12px;background:#0d1320;border:1px solid #33e5c455}.lcode b{display:block;font-size:30px;letter-spacing:.12em;color:var(--gold)}.lcode small{display:block}
