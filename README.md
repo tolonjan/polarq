@@ -26,6 +26,25 @@ Avaa http://localhost:8080. Ensimmäisellä kerralla `/kirjaudu` pyytää luomaa
 
 Tagien lyhyet osoitteet: `/m/<mökki>`, `/k/<kelkka>`, `/p/<pöytä>`, `/o/<kohde>`.
 
+## Agentit (`/agentit`)
+
+Johto ja vastuuhenkilö näkevät ylävalikossa **Agentit**-painikkeen. Agentit lukevat PolarQ:n tiedot puolen tunnin välein ja tekevät luonnoksia. Ihminen hyväksyy tai ohittaa jokaisen luonnoksen, ja vasta hyväksyntä muuttaa tietoja (aamuohje, tehtävät, lepopäivät, tilaukset).
+
+| Agentti | Mitä tekee |
+|---|---|
+| Aamun valmistelu | Päivän ryhmät, kalusto, viat ja sää → kelkat, koirat, porot ja oppaat ryhmille. Hyväksytty suunnitelma menee oppaiden aamuohjeeseen. |
+| Sää ja turvallisuus | Ilmatieteen laitoksen ennuste (tai käsin kirjattu). Pakkas- tai tuuliraja ylittyy → retket riskiin, varustelista ja viesti vieraille. |
+| Huollon ennuste | Vikahistoria, käyttö ja huoltovälit → ennakkohuoltotehtävät. |
+| Turvallisuusasiakirja | Kuukauden kirjaukset ja puutteet Tukesin tarkastusta varten, henkilövahinkojen arviointi. |
+| Vahingot ja vakuutukset | Vahinkopaketti, vakuutusilmoituksen ja asiakaslaskun luonnokset. |
+| Varaosat ja tarvikkeet | Varastosaldo alle rajan → tilausehdotus toimittajittain. |
+| Eläinten hyvinvointi | Työpäivät ja lepo → ylikuormitusvaroitus; rokotus- ja madotusmuistutukset eläinlääkärille. |
+| Perehdytys ja pätevyydet | Vanhenevat kortit ja uuden työntekijän perehdytyslista. |
+| Vieraiden palvelu | Vastaamattomat pyynnöt ja palautepyynnöt (`/palaute/<linkki>`). |
+| Viikkoraportti | Kelkkakohtainen kate, poikkeamat ja riskit. |
+
+Tekoälyavaimella tulevat lisäksi viestien käännökset, viikkoraportin yhteenveto ja **Kysy PolarQ:lta** -kenttä.
+
 ## Asetukset (ympäristömuuttujat)
 
 | Muuttuja | Merkitys |

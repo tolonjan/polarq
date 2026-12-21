@@ -64,11 +64,14 @@
 .pq-menu .who small{display:block;color:var(--mute,#a6b1c6)}
 .pq-menu a{padding:10px;border-radius:10px;color:var(--ink,#eef3fb);text-decoration:none;font-weight:600}
 .pq-menu a:hover{background:#1c2537}
+.pq-agents{min-height:40px;display:inline-flex;align-items:center;gap:6px;padding:0 14px;margin-right:8px;border-radius:999px;border:1px solid #33e5c455;background:#10263acc;color:var(--acc,#33e5c4);font-weight:700;font-size:14px;text-decoration:none;white-space:nowrap}
+.pq-agents b{min-width:22px;height:22px;padding:0 6px;border-radius:999px;background:var(--gold,#ffca72);color:#1a1200;display:inline-flex;align-items:center;justify-content:center;font-size:12px}
 .pq-net{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:60;padding:12px 18px;border-radius:14px;background:#3a1f22;border:1px solid #ff8a8a66;color:#ffd5d5;font-weight:600;box-shadow:0 14px 40px #0009}
 .pq-net a{color:#fff}
 body.guest .pq-acct{display:none}`
   document.head.appendChild(css)
   const ROLE_NAMES = { asiakas: 'Asiakas', opas: 'Opas', huolto: 'Huolto', ravintola: 'Ravintola', vastuu: 'Vastuuhenkilö', johto: 'Johto' }
+  const AGENTS = !!user && user.roles.some(r => r === 'johto' || r === 'vastuu')
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
   function addAccount() {
     const top = document.querySelector('header.top')
@@ -80,11 +83,21 @@ body.guest .pq-acct{display:none}`
       const ini = user.name.split(/\s+/).map(s => s[0] || '').join('').slice(0, 2).toUpperCase()
       box.innerHTML = `<button type="button" aria-expanded="false" aria-haspopup="true"><i aria-hidden="true">${esc(ini)}</i><span>${esc(user.name.split(' ')[0])}</span></button>
 <div class="pq-menu" hidden><div class="who"><b>${esc(user.name)}</b><small>${esc(user.roles.map(r => ROLE_NAMES[r] || r).join(' · '))}</small></div>
-${HOME ? `<a href="/#${HOME}">Oma näkymä</a>` : ''}${user.roles.includes('johto') ? '<a href="/kayttajat">Käyttäjät ja roolit</a>' : ''}<a href="/ulos">Kirjaudu ulos</a></div>`
+${HOME ? `<a href="/#${HOME}">Oma näkymä</a>` : ''}${AGENTS ? '<a href="/agentit">Agentit</a>' : ''}${user.roles.includes('johto') ? '<a href="/kayttajat">Käyttäjät ja roolit</a>' : ''}<a href="/ulos">Kirjaudu ulos</a></div>`
       const b = box.querySelector('button'), menu = box.querySelector('.pq-menu')
       b.addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; b.setAttribute('aria-expanded', String(!menu.hidden)) })
       document.addEventListener('click', e => { if (!box.contains(e.target)) { menu.hidden = true; b.setAttribute('aria-expanded', 'false') } })
       document.addEventListener('keydown', e => { if (e.key === 'Escape') { menu.hidden = true; b.setAttribute('aria-expanded', 'false') } })
+    }
+    if (AGENTS) {
+      const a = document.createElement('a')
+      a.className = 'pq-agents'; a.href = '/agentit'; a.innerHTML = '<span aria-hidden="true">✦</span> Agentit'
+      top.appendChild(a)
+      const poll = () => fetch('/api/agents', { credentials: 'same-origin', cache: 'no-store' }).then(r => r.json()).then(j => {
+        a.innerHTML = '<span aria-hidden="true">✦</span> Agentit' + (j.pending ? ` <b title="Odottaa kuittausta">${j.pending}</b>` : '')
+        a.setAttribute('aria-label', 'Agentit' + (j.pending ? `, ${j.pending} odottaa kuittausta` : ''))
+      }).catch(() => {})
+      poll(); setInterval(poll, 120000)
     }
     top.appendChild(box)
   }
