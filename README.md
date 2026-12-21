@@ -49,14 +49,24 @@ Tekoälyavaimella tulevat lisäksi viestien käännökset, viikkoraportin yhteen
 
 Huolto, vastuuhenkilö ja johto näkevät ylävalikossa **🔔 Valvonta** -painikkeen, joka muuttuu punaiseksi hälytyksen aikana.
 
-| Hälytys | Milloin |
+| Anturi | Hälytys (oletusraja) |
 |---|---|
-| Mökki on liian kylmä | Lämpötila alle 8 °C tyhjässä mökissä (putket) tai alle 18 °C kun vieras on paikalla |
-| Vesivuoto | Vuotoanturi havaitsee vettä, heti |
-| Ovi jäi auki | Ovi on ollut auki yli 10 minuuttia |
-| Anturi ei vastaa | Lämpöanturi ei ole lähettänyt lukemaa 12 tuntiin |
+| Palovaroitin | Savu, heti |
+| Häkävaroitin | Yli 50 ppm tai varoittimen hälytys, heti |
+| Sähkökatko | `power=0` heti, tai laite hiljaa yli 15 min |
+| Vesivuoto | Vettä lattialla, heti |
+| Lämpö ja kosteus | Tyhjä mökki alle 8 °C, vieras paikalla alle 18 °C; kosteus yli 80 % yli 2 h; hiljaa 12 h |
+| Lämmitys | Vika, tai pysähdyksissä yli 3 h |
+| Sauna | Kiuas päällä yli 3 h |
+| Vesimittari | Vesi virrannut yhtäjaksoisesti yli 60 min |
+| Ovi | Auki yli 10 min |
+| Älylukko | Tyhjä mökki lukitsematta yli 15 min |
+| Poreamme | Yli 40 °C, pH 7,0–7,8 ja kloori 0,5–3 mg/l ylittyy |
+| Lumikuorma | Yli 150 kg/m² |
+| Melu | Yli 80 dB yli 10 min klo 22–7 (ei äänitallennetta) |
+| Sähkönkulutus, läsnäolo | Näytetään mökeittäin, ei hälytystä |
 
-Rajat muutetaan sivulla. Vesivuoto ja kylmä mökki kirjataan myös mökin viaksi, jolloin Mökkien huolto -agentti ehdottaa tekijää ja valmiin WhatsApp-viestin. Hälytys tulee puhelimeen (Web Push), kun käyttäjä painaa sivulla "Ota hälytykset käyttöön tässä puhelimessa". iPhonessa PolarQ pitää ensin lisätä Koti-valikkoon. Kuittaamattomasta hälytyksestä muistutetaan puolen tunnin välein (enintään 3 kertaa).
+Rajat muutetaan sivulla. Korjausta vaativat hälytykset (vuoto, kylmä, sähkökatko, lämmitys, vesi virtaa, poreamme, lumi) kirjataan myös mökin viaksi, jolloin Mökkien huolto -agentti ehdottaa tekijää ja valmiin WhatsApp-viestin. Hälytys tulee puhelimeen (Web Push), kun käyttäjä painaa sivulla "Ota hälytykset käyttöön tässä puhelimessa". iPhonessa PolarQ pitää ensin lisätä Koti-valikkoon. Kuittaamattomasta hälytyksestä muistutetaan puolen tunnin välein (enintään 3 kertaa).
 
 Anturit: jokaisella anturilla on salainen osoite `/anturi/<koodi>`. Esimerkiksi Shelly H&T, Flood ja Door/Window lähettävät sinne lukeman (Actions tai Webhooks): `?temp=21.5`, `?leak=1` / `?leak=0`, `?door=open` / `?door=closed`. GET, lomake ja JSON (`{"temp": 21.5}`) käyvät. VAPID-avaimet luodaan tietokantaan automaattisesti; `VAPID_SUBJECT` (valinnainen) on yhteystieto push-palveluille.
 

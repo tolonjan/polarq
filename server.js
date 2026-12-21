@@ -561,6 +561,7 @@ const server = http.createServer(async (req, res) => {
       if (m === 'GET') return view({})
       const f = await form(req), op = f.get('op'), id = String(f.get('id') || '')
       if (op === 'ack') return view({ msg: monitor.ack(id, user) })
+      if (op === 'ackcleared') return view({ msg: monitor.ackCleared(user) })
       if (!canAdmin) return view({ err: 'Anturit ja rajat asettaa vastuuhenkilö tai johto.' })
       if (op === 'add') {
         const cabin = String(f.get('cabin') || ''), kind = String(f.get('kind') || '')
@@ -571,16 +572,12 @@ const server = http.createServer(async (req, res) => {
       if (op === 'del') { if (agents.get('sensors', id)) { db.prepare('DELETE FROM docs WHERE col = ? AND id = ?').run('sensors', id) } return view({ msg: 'Anturi poistettu.' }) }
       if (op === 'test') {
         const s = agents.get('sensors', id); if (!s) return view({ err: 'Anturia ei löytynyt.' })
-        const v = monitor.parse(s.kind, Object.fromEntries([...f].filter(([k]) => !['op', 'id'].includes(k))))
-        if (v.door) v.openFor = monitor.cfg().doorMin
+        const v = monitor.parse(s.kind, Object.fromEntries([...f].filter(([k]) => !['op', 'id', 'ago'].includes(k))))
+        const ago = Number(f.get('ago')); if (ago > 0) v.ago = ago
         monitor.reading(id, v)
         return view({ msg: 'Testilukema lähetetty.' })
       }
-      if (op === 'cfg') {
-        const n = (k, d) => { const x = Number(f.get(k)); return Number.isFinite(x) ? x : d }, c = monitor.cfg()
-        agents.putDoc('settings', 'monitor', { emptyMin: n('emptyMin', c.emptyMin), guestMin: n('guestMin', c.guestMin), doorMin: Math.max(1, n('doorMin', c.doorMin)) })
-        monitor.tick(); return view({ msg: 'Hälytysrajat tallennettu.' })
-      }
+      if (op === 'cfg') { monitor.saveCfg(k => f.get(k)); monitor.tick(); return view({ msg: 'Hälytysrajat tallennettu.' }) }
       return view({ err: 'Tuntematon toiminto.' })
     }
     if (p === '/api/valvonta' && m === 'GET') return json(res, 200, canMonitor(user) ? { open: monitor.openCount() } : { open: 0 })
