@@ -68,3 +68,19 @@ button.small,.btn.small{min-height:40px;padding:0 14px;font-size:14px}
 .stars input:checked~label,.stars label:hover,.stars label:hover~label{color:var(--gold)}
 .stars input:focus-visible+label{outline:2px solid var(--gold)}
 @media(max-width:560px){.srow{grid-template-columns:1fr 90px}.srow button{grid-column:span 1}}
+.cab{display:flex;justify-content:space-between;align-items:center;gap:12px;text-decoration:none;color:var(--ink);padding:16px 18px}
+.cab small{display:block}.cab .lv,.job .lv{margin-left:auto}
+.lv-ok .lv{background:#123326;color:#8dffc6}
+.chk.big{padding:14px;font-size:16px}.chk.big input{width:26px;height:26px}
+.mb{display:grid;grid-template-columns:1fr 90px;align-items:center;gap:10px;margin:6px 0;font-weight:600}.mb input{margin:0;min-height:44px;text-align:center}
+.photos{margin:10px 0}.thumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.thumbs img,.ph{height:90px;border-radius:10px;border:1px solid var(--line)}
+.ph{display:block;height:auto;max-width:100%;max-height:240px;margin:8px 0}
+.job .jh{display:flex;gap:10px;align-items:center}.job p{margin:8px 0 4px}
+.law{border-color:#ffca7266}.law p{margin:6px 0 0;color:var(--mute)}
+button.wide{width:100%;min-height:58px;font-size:18px}
+main h2{margin-top:26px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.chipc{display:inline-flex;flex-direction:column;padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:#121a28;color:var(--ink);text-decoration:none;font-weight:700;min-width:84px}
+.chipc small{font-weight:500}.chipc.late{border-color:#ff8a8a88;background:#2a1618}
+.navrow{display:flex;justify-content:space-between}
+.camera input[type=file]{display:none!important}

@@ -19,6 +19,8 @@
     opas: ['opas', 'kohteet', 'ryhma'],
     huolto: ['huolto', 'kohteet', 'ryhma'],
     ravintola: ['ravintola'],
+    siivous: [],
+    korjaaja: [],
     vastuu: ['asiakas', 'opas', 'huolto', 'ravintola', 'vastuu', 'kohteet', 'ryhma', 'raportti', 'tagit'],
     johto: ALL
   }
@@ -32,7 +34,9 @@
     if (v === 'tilanne') return 'johto'
     return ALL.includes(v) ? v : 'opas'
   }
+  const FIELD = user && !HOME ? (user.roles.includes('siivous') ? '/vaihto' : user.roles.includes('korjaaja') ? '/korjaus' : null) : null
   function guard() {
+    if (FIELD && (viewOf(location.hash) !== null || !location.hash)) { location.replace(FIELD); return false }
     const view = viewOf(location.hash)
     if (!view) return true
     if (!user) { location.replace('/kirjaudu?next=' + encodeURIComponent(location.hash)); return false }
@@ -70,7 +74,7 @@
 .pq-net a{color:#fff}
 body.guest .pq-acct{display:none}`
   document.head.appendChild(css)
-  const ROLE_NAMES = { asiakas: 'Asiakas', opas: 'Opas', huolto: 'Huolto', ravintola: 'Ravintola', vastuu: 'Vastuuhenkilö', johto: 'Johto' }
+  const ROLE_NAMES = { asiakas: 'Asiakas', opas: 'Opas', huolto: 'Huolto', siivous: 'Siivous ja vaihto', korjaaja: 'Korjaaja', ravintola: 'Ravintola', vastuu: 'Vastuuhenkilö', johto: 'Johto' }
   const AGENTS = !!user && user.roles.some(r => r === 'johto' || r === 'vastuu')
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
   function addAccount() {
@@ -83,7 +87,7 @@ body.guest .pq-acct{display:none}`
       const ini = user.name.split(/\s+/).map(s => s[0] || '').join('').slice(0, 2).toUpperCase()
       box.innerHTML = `<button type="button" aria-expanded="false" aria-haspopup="true"><i aria-hidden="true">${esc(ini)}</i><span>${esc(user.name.split(' ')[0])}</span></button>
 <div class="pq-menu" hidden><div class="who"><b>${esc(user.name)}</b><small>${esc(user.roles.map(r => ROLE_NAMES[r] || r).join(' · '))}</small></div>
-${HOME ? `<a href="/#${HOME}">Oma näkymä</a>` : ''}${AGENTS ? '<a href="/agentit">Agentit</a>' : ''}${user.roles.includes('johto') ? '<a href="/kayttajat">Käyttäjät ja roolit</a>' : ''}<a href="/ulos">Kirjaudu ulos</a></div>`
+${HOME ? `<a href="/#${HOME}">Oma näkymä</a>` : ''}${AGENTS ? '<a href="/agentit">Agentit</a>' : ''}${user.roles.some(r => ['siivous', 'huolto', 'vastuu', 'johto'].includes(r)) ? '<a href="/vaihto">Vaihtopäivä</a>' : ''}${user.roles.some(r => ['korjaaja', 'huolto', 'vastuu', 'johto'].includes(r)) ? '<a href="/korjaus">Korjaukset ja määräaikaiset</a>' : ''}${user.roles.includes('johto') ? '<a href="/kayttajat">Käyttäjät ja roolit</a>' : ''}<a href="/ulos">Kirjaudu ulos</a></div>`
       const b = box.querySelector('button'), menu = box.querySelector('.pq-menu')
       b.addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; b.setAttribute('aria-expanded', String(!menu.hidden)) })
       document.addEventListener('click', e => { if (!box.contains(e.target)) { menu.hidden = true; b.setAttribute('aria-expanded', 'false') } })

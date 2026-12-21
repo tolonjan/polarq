@@ -38,7 +38,7 @@ export const AGENTS = [
 const AG = Object.fromEntries(AGENTS.map(a => [a.id, a]))
 export const AGENT_COLS = ['agent', 'agentrun', 'staff', 'stock', 'work', 'health', 'costs', 'feedback', 'fblink']
 
-export function setupAgents({ db, putDoc, askAI, aiOn }) {
+export function setupAgents({ db, putDoc, askAI, aiOn, cabinOps }) {
   const qAll = db.prepare('SELECT col, id, data FROM docs')
   const qGet = db.prepare('SELECT data FROM docs WHERE col = ? AND id = ?')
   const qCol = db.prepare('SELECT id, data FROM docs WHERE col = ?')
@@ -240,12 +240,8 @@ export function setupAgents({ db, putDoc, askAI, aiOn }) {
   const qPhones = db.prepare('SELECT name, phone FROM users')
   const phoneOf = name => { const r = qPhones.all().find(u => u.name === name); return r && r.phone ? String(r.phone).replace(/[^0-9]/g, '').replace(/^0/, '358') : '' }
   function whoFixes(S, f) {
-    const staff = S.set('settings', 'staff').maint || []
-    const txt = ((f.items || []).join(' ') + ' ' + (f.note || '')).toLowerCase()
-    const find = re => staff.find(n => re.test(n.toLowerCase()))
-    if (/lämmi|sähk|valo|pistorasia|kiuas|lattialäm|sulake|virta/.test(txt)) return find(/sähk/) || staff[0] || 'Huolto'
-    if (/vesi|putki|wc|vessa|suihku|viemär|vuoto/.test(txt)) return find(/putki|lvi/) || staff[0] || 'Huolto'
-    return staff[0] || 'Huolto'
+    if (cabinOps) return cabinOps.whoFixes((f.items || []).join(' ') + ' ' + (f.note || '')).who
+    return ((S.set('settings', 'staff').maint || [])[0]) || 'Huolto'
   }
   const cabinName = (S, id) => { const c = (S.D.cabins || {})[id] || {}; return `${c.name ? c.name + ' ' : ''}(${id})` }
   RUN.mokit = async S => {
@@ -257,7 +253,7 @@ export function setupAgents({ db, putDoc, askAI, aiOn }) {
       drafts.push({
         id: 'mvika-' + f._id, title: `${cabinName(S, f.sled)}: ${(f.items || []).join(', ') || f.note} → ${who}`, level: f.sev === 'high' || occupied ? 'risk' : 'warn',
         summary: `${f.note || ''} Ilmoitettu ${dm(f.at)} klo ${hm(f.at)}${f.fromGuest ? ' (vieras)' : f.by ? ' (' + f.by + ')' : ''}.${occupied ? ' Mökissä on vieras.' : ''}`,
-        sections: [{ h: 'Miksi tämä tekijä', items: [who === (S.set('settings', 'staff').maint || [])[0] ? 'Yleinen huolto' : 'Vian tyyppi vastaa tekijän osaamista', 'Voit vaihtaa tekijän sovelluksen Vastuuhenkilö-näkymässä'] }],
+        sections: [{ h: 'Miksi tämä tekijä', items: ['Vian tyyppi vastaa tekijän ammattia (Käyttäjät ja roolit → Korjaajan ammatit)', 'Muut korjaajat näkevät vian vapaana työnä, jos tätä ei hyväksytä'] }],
         copy: [{ label: 'Viesti tekijälle', text, origin: true }],
         links: [{ label: 'Lähetä WhatsAppilla: ' + who, wa: { to: who, text } }],
         approveLabel: `Anna työ: ${who}`, approveHelp: `Vika näkyy ${who}:n Huolto-listassa. Lähetä viesti WhatsAppilla, niin hän tietää heti.`,
@@ -300,6 +296,23 @@ export function setupAgents({ db, putDoc, askAI, aiOn }) {
         payload: { cabin: c._id, who, temp: c.temp }
       })
     }
+    if (cabinOps) {
+      const due = cabinOps.status(now).filter(x => x.r.group === 'maara' && x.r.legal && x.soon)
+      if (due.length) {
+        const late = due.filter(x => x.late)
+        const byWho = {}
+        due.forEach(x => { const w = cabinOps.whoFixes(x.r.trade === 'sahko' ? 'sähkö' : x.r.trade === 'putki' ? 'putki' : '').who; (byWho[w] ||= []).push(x) })
+        const lines = due.sort((a, b) => a.due - b.due).map(x => `${x.r.name}: ${cabinName(S, x.c._id)} ${x.late ? 'myöhässä' : 'erääntyy ' + dm(x.due)}`)
+        drafts.push({
+          id: 'maara-' + isoWeek(now), title: `Lakisääteiset työt: ${due.length} erääntyy${late.length ? `, ${late.length} myöhässä` : ''}`, level: late.length ? 'risk' : 'warn',
+          summary: 'Korjaaja kuittaa työt Korjaukset-sivulla kuvatodisteen kanssa. Raportti on valmis tarkastukseen.',
+          sections: [{ h: 'Erääntyvät', items: lines }],
+          links: [{ label: 'Avaa raportti', href: '/korjaus/raportti' }, ...Object.entries(byWho).map(([w, xs]) => ({ label: 'WhatsApp: ' + w, wa: { to: w, text: `Hei ${w.split(' ')[0]}! Määräaikaiset työt erääntyvät:\n${xs.map(x => `${x.r.name}: ${x.c._id} ${x.late ? 'myöhässä' : dm(x.due)}`).join('\n')}\nKuittaa kuvan kanssa: {ORIGIN}/korjaus` } }))],
+          approveLabel: 'Hyväksy: muistutus lähetetty', approveHelp: 'Lähetä WhatsApp-muistutus. Agentti muistuttaa uudelleen ensi viikolla, jos töitä ei ole kuitattu.',
+          payload: {}
+        })
+      }
+    }
     return { status: `${cf.length} avointa mökkivikaa · ${cf.filter(f => !f.assignee).length} ilman tekijää · ${leaving.length} vaihtoa tulossa.`, drafts }
   }
 
@@ -317,7 +330,8 @@ export function setupAgents({ db, putDoc, askAI, aiOn }) {
     const gaps = [
       ...unrev.map(i => `Poikkeama käsittelemättä: ${dm(i.at)} ${i.type}, ${i.place} (${i.by})`),
       ...openHigh.map(f => `Vakava vika auki: ${f.sled} ${f.note}`),
-      ...certs.map(c => 'Pätevyys: ' + c)
+      ...certs.map(c => 'Pätevyys: ' + c),
+      ...(cabinOps ? cabinOps.status(now).filter(x => x.r.legal === true && x.late).map(x => `Lakisääteinen työ myöhässä: ${x.r.name}, ${x.c.name || ''} (${x.c._id})`) : [])
     ]
     const drafts = [{
       id: 'tukes-' + month, title: `Turvallisuusasiakirjan kirjaukset ${month.slice(5)}/${month.slice(0, 4)}`, level: gaps.length ? 'warn' : 'info',
@@ -620,6 +634,7 @@ export function setupAgents({ db, putDoc, askAI, aiOn }) {
       }
       return d.payload.cabins.length + ' tehtävää luotu.'
     },
+    maara() { return 'Muistutus merkitty.' },
     mkylma(d, u) { putDoc('faults', 'f' + randomBytes(8).toString('hex'), { sled: d.payload.cabin, kind: 'cabin', at: Date.now(), by: 'Agentti · ' + u.name, items: ['Lämmitys'], sev: 'high', note: `Sisälämpö ${d.payload.temp.toFixed(1)} °C, vieras mökissä`, status: 'open', assignee: d.payload.who }); return `Vika kirjattu ja annettu: ${d.payload.who}.` },
     'tukes-ilm'(d, u) { const i = get('incidents', d.payload.incident); if (i) putDoc('incidents', d.payload.incident, { ...i, reviewed: true, reviewedAt: Date.now(), reviewedBy: u.name }); return 'Poikkeama merkitty käsitellyksi.' },
     vahinko(d, u) { const i = get('incidents', d.payload.incident); if (i) putDoc('incidents', d.payload.incident, { ...i, damagePack: Date.now() }); return 'Vahinkopaketti valmis ladattavaksi.' },
@@ -748,7 +763,7 @@ ${!done && d.approveHelp ? `<small>${esc(d.approveHelp)}</small>` : ''}</article
     } else if (tab === 'tiedot') {
       const stock = S.L('stock').sort((a, b) => (a.qty / a.min) - (b.qty / b.min))
       const staff = S.L('staff').sort((a, b) => a.name.localeCompare(b.name))
-      body = `<div class="card"><h2>Varasto</h2><p class="muted">Päivitä saldo, kun otat tavaraa käyttöön tai toimitus saapuu.</p>
+      body = `<div class="card"><h2>Mökit</h2><div class="sendrow"><a class="btn sec small" href="/vaihto">Vaihtopäivä</a><a class="btn sec small" href="/korjaus">Korjaukset ja määräaikaiset</a><a class="btn sec small" href="/korjaus/raportti" target="_blank">Määräaikaishuoltojen raportti</a></div></div><div class="card"><h2>Varasto</h2><p class="muted">Päivitä saldo, kun otat tavaraa käyttöön tai toimitus saapuu.</p>
 ${stock.map(s => `<form class="srow${s.qty <= s.min ? ' low' : ''}" method="post" action="/agentit"><input type="hidden" name="op" value="stock"><input type="hidden" name="id" value="${esc(s._id)}"><div><b>${esc(s.name)}</b><small>${esc(s.supplier || '')} · raja ${s.min} ${esc(s.unit)}${s.orderedAt ? ` · tilattu ${s.orderedQty} ${esc(s.unit)} ${dm(s.orderedAt)}` : ''}</small></div><input name="qty" type="number" value="${s.qty}" aria-label="Saldo"><button class="sec small">Tallenna</button>${s.orderedAt ? `<button class="small" name="recv" value="1">Toimitus saapui</button>` : ''}</form>`).join('')}
 <details><summary>Lisää tuote</summary><form method="post" action="/agentit"><input type="hidden" name="op" value="addstock"><div class="row"><label>Nimi<input name="name" required></label><label>Toimittaja<input name="supplier"></label><label>Toimittajan sähköposti<input name="email" type="email"></label><label>Saldo<input name="qty" type="number" required></label><label>Tilausraja<input name="min" type="number" required></label><label>Tilataan enintään<input name="max" type="number"></label><label>Yksikkö<input name="unit" value="kpl"></label></div><button>Lisää</button></form></details></div>
 <div class="card"><h2>Henkilöstö ja kortit</h2>
