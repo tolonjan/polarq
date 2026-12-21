@@ -760,7 +760,7 @@ function fCard(f) {
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="gro" style="font-weight:700;font-size:20px">${f.kind === 'cabin' ? h((data('cabins')[f.sled] || {}).name || f.sled) : f.kind === 'asset' ? h(unitName(f.sled)) : h(f.sled)}</span>${f.kind === 'cabin' ? '<span class="chip c-todo">Mökki</span>' : f.kind === 'asset' ? `<span class="chip c-todo">${h(typeOf((data('assets')[f.sled] || {}).type).name || 'Kohde')}</span>` : ''}<span class="chip ${f.sev === 'high' ? 'c-bad' : 'c-warn'}">${f.kind === 'cabin' ? (f.sev === 'high' ? 'Pois vuokrauksesta' : 'Majoitus jatkuu') : f.sev === 'high' ? 'Pois käytöstä' : 'Ajettavissa varovasti'}</span>${f.status === 'working' ? '<span class="chip c-work">Korjauksessa</span>' : ''}</div>
     <div class="t1" style="margin-top:4px">${h((f.items || []).join(', '))}</div>
     <div class="t2">${dm(f.at)} klo ${hm(f.at)} · ${h(f.by)} · ${ago(f.at)}</div>
-    <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap"><label class="t2" for="as_${h(f._id)}">Tekijä</label><select id="as_${h(f._id)}" data-assign="${h(f._id)}" style="min-height:36px;padding:4px 10px;width:auto"><option value="">Ei vielä annettu</option>${staffNames().map(n => `<option ${f.assignee === n ? 'selected' : ''}>${h(n)}</option>`).join('')}</select></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap"><label class="t2" for="as_${h(f._id)}">Tekijä</label><select id="as_${h(f._id)}" data-assign="${h(f._id)}" style="min-height:36px;padding:4px 10px;width:auto"><option value="">Ei vielä annettu</option>${staffNames().filter(n => n === f.assignee || personTeams(n).includes(unitTeam(f.sled)) || !unitTeam(f.sled)).map(n => `<option ${f.assignee === n ? 'selected' : ''}>${h(n)}</option>`).join('')}</select></div>
     ${f.note ? `<div style="font-size:14px;margin-top:4px">${h(f.note)}</div>` : ''}
     ${fixing ? `<div style="margin-top:8px"><label class="lbl" for="fixnote">Mitä korjattiin?</label><input type="text" id="fixnote" placeholder="Esim. jarrupalat vaihdettu" value="${h(ui.fixNote)}"><div class="acts"><button class="btn okb" data-act="fixdone" data-arg="${h(f._id)}">Kuittaa korjatuksi</button><button class="btn" data-act="fixcancel">Peruuta</button></div></div>`
       : `<div class="acts">${f.status !== 'working' ? `<button class="btn" data-act="fixstart" data-arg="${h(f._id)}">Aloita korjaus</button>` : ''}<button class="btn okb" data-act="fixopen" data-arg="${h(f._id)}">Korjattu</button></div>`}
@@ -1685,6 +1685,15 @@ function staffNames() {
   if (ui.view === 'huolto' && me) s.add(me);
   return [...s].filter(Boolean).sort((a, b) => a.localeCompare(b, 'fi'));
 }
+/* Maintenance teams: each person sees only the items of their own team */
+const TEAMS = { koneet: 'Kelkat, koneet ja laitteet', koirat: 'Koirat ja koirareet', porot: 'Porot ja pororeet', hevoset: 'Hevoset ja talli', elaimet: 'Muut eläimet', mokit: 'Mökit ja kiinteistöt', keittio: 'Keittiölaitteet' };
+const TYPE_TEAM = { rekikoira: 'koirat', koirareki: 'koirat', valjaat: 'koirat', tarha: 'koirat', poro: 'porot', pororeki: 'porot', aitaus: 'porot', hevonen: 'hevoset', ratsastus: 'hevoset', talli: 'hevoset', mokki: 'mokit', kota: 'mokit' };
+function typeTeam(tid) { const t = typeOf(tid); if (t.team && TEAMS[t.team]) return t.team; if (TYPE_TEAM[tid]) return TYPE_TEAM[tid]; if (t.animal) return 'elaimet'; if (t.kitchen) return 'keittio'; return 'koneet'; }
+function unitTeam(id) { if (!id) return ''; if (data('fleet')[id]) return 'koneet'; if (data('cabins')[id]) return 'mokit'; const a = data('assets')[id]; return a ? typeTeam(a.type) : ''; }
+function guessTeams(n) { const x = String(n || '').toLowerCase(); if (/eläinlääk/.test(x)) return ['koirat', 'porot', 'hevoset', 'elaimet']; if (/koira/.test(x)) return ['koirat']; if (/poro/.test(x)) return ['porot']; if (/talli|hevo|kengit/.test(x)) return ['hevoset']; if (/sähkö|putki|lvi|kiinteist|siivo/.test(x)) return ['mokit']; if (/keitti|kokki/.test(x)) return ['keittio']; return ['koneet', 'mokit']; }
+const usedTeams = () => { const s = new Set([...fleet(), ...cabins(), ...assetList()].map(x => unitTeam(x._id))); return Object.keys(TEAMS).filter(k => s.has(k)); };
+function personTeams(n) { const t = (setting('staff').teams || {})[n]; return Array.isArray(t) && t.length ? t : guessTeams(n); }
+const inTeams = (id, teams) => !id || teams.includes(unitTeam(id));
 function hTasks() {
   const out = [];
   list('faults').filter(f => f.status !== 'done').forEach(f => out.push({ k: 'fault', id: f._id, unit: f.sled, title: (f.items || []).join(', '), note: f.note, at: f.at, prio: f.sev === 'high' ? 'high' : 'normal', assignee: f.assignee || '', status: f.status, by: f.by, photo: f.photoId || f._photo, d: f }));
@@ -1728,7 +1737,11 @@ const fmtH = v => v == null ? '–' : v < 1 ? Math.round(v * 60) + ' min' : v < 
 function vHuolto() {
   if (!me) return `<div class="wrap" style="max-width:560px;padding-top:40px"><h1 style="font-size:32px">Huollon näkymä</h1><p class="note" style="font-size:15px">Kirjoita nimesi. Näet sen jälkeen sinulle annetut tehtävät ja omat raporttisi.</p><form data-form="name" style="display:flex;flex-direction:column;gap:12px"><div><label class="lbl" for="nm">Nimi</label><input type="text" id="nm" autocomplete="name" placeholder="Esim. Mikko H." value="${h(ui.nameDraft)}"></div><button class="big" type="submit">Aloita</button></form></div>`;
   if (ui.act && ui.hAct) return `<div class="phonewrap"><div class="phone"><div class="scr">${gAct('hclose')}</div></div></div>`;
-  const all = hTasks();
+  const myTeams = personTeams(me);
+  const every = hTasks();
+  const lead = ((window.PQ && window.PQ.user && window.PQ.user.roles) || []).some(r => r === 'vastuu' || r === 'johto');
+  const showAll = ui.hallteams ?? lead;
+  const all = showAll ? every : every.filter(t => t.assignee === me || inTeams(t.unit, myTeams));
   const mine = all.filter(t => t.assignee === me);
   const shown = ui.hf === 'mine' ? mine : ui.hf === 'free' ? all.filter(t => !t.assignee && (t.k === 'fault' || t.k === 'task')) : all;
   const m = ym(Date.now()); const w = hWork(me, m);
@@ -1746,6 +1759,7 @@ function vHuolto() {
   }
   return `<div class="wrap hwrap">${head}
   <section class="sec"><div class="sech"><h2>Tehtävät</h2><span class="acts" style="margin:0"><button class="pill" data-act="hf" data-arg="mine" aria-pressed="${ui.hf === 'mine'}">Minun (${mine.length})</button><button class="pill" data-act="hf" data-arg="free" aria-pressed="${ui.hf === 'free'}">Vapaat</button><button class="pill" data-act="hf" data-arg="all" aria-pressed="${ui.hf === 'all'}">Kaikki (${all.length})</button></span></div>
+  <div class="t2" style="margin:-4px 0 10px">${showAll ? 'Näytetään kaikkien tiimien työt' + (lead ? ' (vastuuhenkilö)' : '') + '.' : 'Näytetään tiimisi työt: ' + h(myTeams.map(t => TEAMS[t]).join(', ')) + '.'} <button class="btn" style="min-height:32px;padding:2px 10px;font-size:13px" data-act="hallteams" data-arg="${showAll ? '0' : '1'}">${showAll ? 'Vain oma tiimi' : 'Näytä kaikki tiimit'}</button></div>
   <div style="display:flex;flex-direction:column;gap:10px">${shown.length ? shown.map(hCard).join('') : `<div class="empty">${ui.hf === 'mine' ? 'Sinulle ei ole annettu tehtäviä. Katso Vapaat tai Kaikki.' : 'Ei avoimia tehtäviä.'}</div>`}</div></section></div>`;
 }
 function hCSV(name, m) {
@@ -1756,19 +1770,26 @@ function mTeam() {
   const names = staffNames(); const m = ym(Date.now());
   const tasks = list('tasks').filter(t => t.status !== 'done').sort((a, b) => (a.due || 9e15) - (b.due || 9e15));
   const done = list('tasks').filter(t => t.status === 'done').sort((a, b) => b.doneAt - a.doneAt).slice(0, 5);
-  const unit = [...fleet(), ...cabins(), ...assetList()];
+  const allUnits = [...fleet(), ...cabins(), ...assetList()];
+  const whoTeams = ui.ntk.who ? personTeams(ui.ntk.who) : usedTeams();
+  const unit = allUnits.filter(x => whoTeams.includes(unitTeam(x._id)));
+  const groups = Object.keys(TEAMS).filter(k => whoTeams.includes(k)).map(k => [k, unit.filter(x => unitTeam(x._id) === k)]).filter(([, xs]) => xs.length);
+  const whoNames = ui.ntk.unit ? names.filter(n => personTeams(n).includes(unitTeam(ui.ntk.unit))) : names;
   return `<section class="sec"><div class="sech"><h2>Huoltotiimi</h2><span class="note"><a href="#huolto">Avaa huollon näkymä</a></span></div>
     <div class="card" style="display:flex;flex-direction:column;gap:12px">
     <form class="form" data-form="addtask" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)">
       <div style="grid-column:1/-1"><label class="lbl" for="nt_title">Uusi tehtävä</label><input type="text" id="nt_title" placeholder="Esim. Vaihda K-09:n jarrupalat" value="${h(ui.ntk.title)}"></div>
-      <div><label class="lbl" for="nt_unit">Kohde</label><select id="nt_unit"><option value="">Ei kohdetta</option>${unit.map(x => `<option value="${h(x._id)}" ${ui.ntk.unit === x._id ? 'selected' : ''}>${h(x._id)} · ${h(unitName(x._id))}</option>`).join('')}</select></div>
-      <div><label class="lbl" for="nt_who">Tekijä</label><input type="text" id="nt_who" list="staffl" placeholder="Nimi" value="${h(ui.ntk.who)}"><datalist id="staffl">${names.map(n => `<option value="${h(n)}">`).join('')}</datalist></div>
+      <div><label class="lbl" for="nt_whos">Tekijä</label><select id="nt_whos"><option value="">Kuka tahansa tiimistä</option>${(ui.ntk.who && !whoNames.includes(ui.ntk.who) ? [ui.ntk.who, ...whoNames] : whoNames).map(n => `<option ${ui.ntk.who === n ? 'selected' : ''}>${h(n)}</option>`).join('')}</select><div class="t2" style="font-size:12px;margin-top:4px">${ui.ntk.who ? h(personTeams(ui.ntk.who).map(t => TEAMS[t]).join(', ')) : 'Valitse ensin tekijä, niin kohteet rajautuvat hänen tiimiinsä'}</div></div>
+      <div><label class="lbl" for="nt_unit">Kohde</label><select id="nt_unit"><option value="">Ei kohdetta</option>${groups.map(([k, xs]) => `<optgroup label="${h(TEAMS[k])}">${xs.map(x => `<option value="${h(x._id)}" ${ui.ntk.unit === x._id ? 'selected' : ''}>${h(x._id)} · ${h(unitName(x._id))}</option>`).join('')}</optgroup>`).join('')}</select></div>
       <div><label class="lbl" for="nt_due">Määräpäivä</label><input type="date" id="nt_due" value="${h(ui.ntk.due)}"></div>
       <div><label class="lbl" for="nt_prio">Kiireellisyys</label><select id="nt_prio">${Object.entries(PRIO).map(([k, v]) => `<option value="${k}" ${ui.ntk.prio === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
       <button class="btn pri" type="submit" style="grid-column:1/-1;justify-self:start">Anna tehtävä</button>
     </form>
     ${tasks.length ? `<div class="list">${tasks.map(t => `<div class="li"><div class="grow"><div class="t1">${h(t.title)}</div><div class="t2">${t.unit ? h(unitName(t.unit)) + ' · ' : ''}${h(t.assignee || 'Ei tekijää')}${t.due ? ' · ' + dm(t.due) : ''}</div></div><span class="chip ${t.status === 'working' ? 'c-work' : t.prio === 'high' ? 'c-bad' : 'c-todo'}">${t.status === 'working' ? 'Työn alla' : PRIO[t.prio || 'normal']}</span></div>`).join('')}</div>` : '<div class="empty">Ei avoimia tehtäviä.</div>'}
     ${done.length ? `<div class="cap" style="margin-top:4px">VALMISTUNEET</div>${done.map(t => `<div class="t2">✓ ${h(t.title)} · ${h(t.doneBy || '')} ${dm(t.doneAt)}${t.doneNote ? ' · ' + h(t.doneNote) : ''}</div>`).join('')}` : ''}
+    <div class="cap" style="margin-top:4px">TIIMIT</div>
+    <div class="t2" style="font-size:13px;margin-top:-6px">Valitse, minkä kohteiden töitä kukin näkee. Esimerkiksi kelkkahuoltaja näkee vain koneet ja hevosten hoitaja vain hevoset ja tallin.</div>
+    <div class="list">${names.map(n => `<div class="li" style="flex-wrap:wrap;gap:8px"><div class="grow t1">${h(n)}</div><span class="acts" style="margin:0">${usedTeams().map(k => [k, TEAMS[k]]).map(([k, v]) => `<button class="pill" type="button" data-act="steam" data-arg="${h(n)}|${k}" aria-pressed="${personTeams(n).includes(k)}">${h(v)}</button>`).join('')}</span></div>`).join('')}</div>
     <div class="cap" style="margin-top:4px">TÄMÄN KUUN TYÖT</div>
     <div class="scroll"><table class="ttab"><thead><tr><th>Huoltaja</th><th>Avoimia</th><th>Korjauksia</th><th>Huoltoja</th><th>Tehtäviä</th><th>Keskim. korjausaika</th></tr></thead><tbody>${names.map(n => { const w = hWork(n, m); const o = hTasks().filter(t => t.assignee === n).length; return `<tr><td><b>${h(n)}</b></td><td>${o}</td><td>${w.fixes}</td><td>${w.services}</td><td>${w.tasks}</td><td>${fmtH(w.avgFix)}</td></tr>`; }).join('')}</tbody></table></div>
     </div></section>`;
@@ -1828,6 +1849,8 @@ const A = {
   opencabin(id) { ui.cabin = id; ui.screen = 'cabin'; },
   htab(a) { ui.htab = a; },
   hf(a) { ui.hf = a; },
+  hallteams(a) { ui.hallteams = a === '1'; },
+  steam(a) { const i = a.lastIndexOf('|'), n = a.slice(0, i), k = a.slice(i + 1); const st = setting('staff'); const cur = personTeams(n); const next = cur.includes(k) ? cur.filter(x => x !== k) : [...cur, k]; if (!next.length) return toast('Jokaisella on oltava vähintään yksi tiimi'); put('settings/staff', { ...clean(st), teams: { ...(st.teams || {}), [n]: next } }); },
   hmine(a) { const [k, id] = a.split('|'); const c = k === 'fault' ? 'faults' : 'tasks'; const d = data(c)[id]; if (d) put(c + '/' + id, { ...clean(d), assignee: me }); },
   hstart(a) { const [k, id] = a.split('|'); const c = k === 'fault' ? 'faults' : 'tasks'; const d = data(c)[id]; if (d) put(c + '/' + id, { ...clean(d), status: 'working', assignee: d.assignee || me }); },
   hopenfix(id) { ui.hfix = id; ui.hnote = ''; },
@@ -2068,7 +2091,8 @@ document.addEventListener('change', e => {
   else if (t.id === 'month') { ui.month = t.value; render(true); }
   else if (t.id === 'gm') { ui.month = t.value; render(true); }
   else if (t.id === 'hm') { ui.hm = t.value; render(true); }
-  else if (t.id === 'nt_unit') ui.ntk.unit = t.value;
+  else if (t.id === 'nt_unit') { ui.ntk.unit = t.value; render(true); }
+  else if (t.id === 'nt_whos') { ui.ntk.who = t.value; if (ui.ntk.unit && t.value && !personTeams(t.value).includes(unitTeam(ui.ntk.unit))) ui.ntk.unit = ''; render(true); }
   else if (t.id === 'nt_prio') ui.ntk.prio = t.value;
   else if (t.dataset && t.dataset.assign) { const f = data('faults')[t.dataset.assign]; if (f) put('faults/' + t.dataset.assign, { ...clean(f), assignee: t.value }); toast(t.value ? 'Vika annettu: ' + t.value : 'Tekijä poistettu'); }
   else if (t.id === 'a_photo' && t.files?.[0] && ui.act) shrink(t.files[0]).then(u => { ui.act.f.photo = u; render(true); }).catch(() => toast('Kuvaa ei voitu lukea'));
