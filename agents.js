@@ -26,6 +26,7 @@ export const AGENTS = [
   { id: 'aamu', icon: '☀️', name: 'Aamun valmistelu', desc: 'Käy läpi päivän ryhmät, kalustoon kirjatut viat ja sään. Ehdottaa, mitkä kelkat, koirat, porot ja oppaat lähtevät mihinkin ryhmään.' },
   { id: 'saa', icon: '❄️', name: 'Sää ja turvallisuus', desc: 'Seuraa Ilmatieteen laitoksen ennustetta. Kovalla pakkasella tai myrskyllä merkitsee retket riskiin ja kirjoittaa vieraille viestin varusteista.' },
   { id: 'ennuste', icon: '🔧', name: 'Huollon ennuste', desc: 'Ennustaa vikahistoriasta, käytöstä ja huoltoväleistä, mikä kelkka tai laite kannattaa huoltaa ennen kuin se hajoaa.' },
+  { id: 'mokit', icon: '🛠️', name: 'Mökkien huolto', desc: 'Antaa mökin vian oikealle tekijälle, ajoittaa vaihtotarkastukset vieraan lähtöpäivälle ja huomaa liian kylmän mökin. Tekee huoltomiehelle valmiin WhatsApp-viestin suoralla linkillä työhön.' },
   { id: 'tukes', icon: '📋', name: 'Turvallisuusasiakirja', desc: 'Kokoaa kuluttajaturvallisuuslain vaatimat kirjaukset kuukausittain ja tekee valmiin raportin Tukesin tarkastusta varten.' },
   { id: 'vahinko', icon: '🧾', name: 'Vahingot ja vakuutukset', desc: 'Kokoaa vahingosta kuvat, tarkastukset ja tiedot paketiksi ja tekee luonnokset vakuutusilmoituksesta ja asiakkaan laskusta.' },
   { id: 'varasto', icon: '📦', name: 'Varaosat ja tarvikkeet', desc: 'Huomaa, kun suodattimet, rehu tai muut tarvikkeet vähenevät, ja tekee tilausehdotuksen toimittajalle.' },
@@ -235,6 +236,73 @@ export function setupAgents({ db, putDoc, askAI, aiOn }) {
     }
   }
 
+  // Cabin maintenance: right person for each fault, turnovers, cold cabins
+  const qPhones = db.prepare('SELECT name, phone FROM users')
+  const phoneOf = name => { const r = qPhones.all().find(u => u.name === name); return r && r.phone ? String(r.phone).replace(/[^0-9]/g, '').replace(/^0/, '358') : '' }
+  function whoFixes(S, f) {
+    const staff = S.set('settings', 'staff').maint || []
+    const txt = ((f.items || []).join(' ') + ' ' + (f.note || '')).toLowerCase()
+    const find = re => staff.find(n => re.test(n.toLowerCase()))
+    if (/lämmi|sähk|valo|pistorasia|kiuas|lattialäm|sulake|virta/.test(txt)) return find(/sähk/) || staff[0] || 'Huolto'
+    if (/vesi|putki|wc|vessa|suihku|viemär|vuoto/.test(txt)) return find(/putki|lvi/) || staff[0] || 'Huolto'
+    return staff[0] || 'Huolto'
+  }
+  const cabinName = (S, id) => { const c = (S.D.cabins || {})[id] || {}; return `${c.name ? c.name + ' ' : ''}(${id})` }
+  RUN.mokit = async S => {
+    const now = Date.now(), today = ymd(now), drafts = []
+    const cf = S.L('faults').filter(f => f.kind === 'cabin' && f.status !== 'done')
+    for (const f of cf.filter(f => !f.assignee)) {
+      const who = whoFixes(S, f), c = (S.D.cabins || {})[f.sled] || {}, occupied = c.guest && c.guest.to > now
+      const text = `Hei ${who.split(' ')[0]}! Uusi työ mökissä ${cabinName(S, f.sled)}: ${(f.items || []).join(', ')}. ${f.note || ''}${occupied ? ' Mökissä on vieras.' : ''}${c.address ? ' Osoite: ' + c.address + '.' : ''} Kuittaa ja merkitse valmiiksi: {ORIGIN}/#huolto`
+      drafts.push({
+        id: 'mvika-' + f._id, title: `${cabinName(S, f.sled)}: ${(f.items || []).join(', ') || f.note} → ${who}`, level: f.sev === 'high' || occupied ? 'risk' : 'warn',
+        summary: `${f.note || ''} Ilmoitettu ${dm(f.at)} klo ${hm(f.at)}${f.fromGuest ? ' (vieras)' : f.by ? ' (' + f.by + ')' : ''}.${occupied ? ' Mökissä on vieras.' : ''}`,
+        sections: [{ h: 'Miksi tämä tekijä', items: [who === (S.set('settings', 'staff').maint || [])[0] ? 'Yleinen huolto' : 'Vian tyyppi vastaa tekijän osaamista', 'Voit vaihtaa tekijän sovelluksen Vastuuhenkilö-näkymässä'] }],
+        copy: [{ label: 'Viesti tekijälle', text, origin: true }],
+        links: [{ label: 'Lähetä WhatsAppilla: ' + who, wa: { to: who, text } }],
+        approveLabel: `Anna työ: ${who}`, approveHelp: `Vika näkyy ${who}:n Huolto-listassa. Lähetä viesti WhatsAppilla, niin hän tietää heti.`,
+        payload: { fault: f._id, who }
+      })
+    }
+    for (const f of cf.filter(f => f.assignee && f.status === 'open' && now - f.at > 2 * 3600000 && !(f.remindedAt && now - f.remindedAt < DAY))) {
+      const text = `Hei ${f.assignee.split(' ')[0]}! Muistutus: mökin ${cabinName(S, f.sled)} vika odottaa (${(f.items || []).join(', ')}, ilmoitettu ${dm(f.at)} klo ${hm(f.at)}). Ehditkö tänään? {ORIGIN}/#huolto`
+      drafts.push({
+        id: 'mmuistutus-' + f._id + '-' + today, title: `Ei aloitettu: ${cabinName(S, f.sled)} ${(f.items || []).join(', ')} (${f.assignee})`, level: 'warn',
+        summary: `Annettu ${f.assignee}lle, mutta työtä ei ole aloitettu ${Math.round((now - f.at) / 3600000)} tunnissa.`,
+        sections: [{ h: 'Vika', items: [f.note || ''] }],
+        copy: [{ label: 'Muistutusviesti', text, origin: true }], links: [{ label: 'Muistuta WhatsAppilla', wa: { to: f.assignee, text } }],
+        approveLabel: 'Merkitse muistutetuksi', approveHelp: 'Lähetä muistutus WhatsAppilla. Agentti ei muistuta tästä uudelleen vuorokauteen.',
+        payload: { fault: f._id }
+      })
+    }
+    const stay = S.set('settings', 'stay'), co = stay.checkout || '11.00'
+    const leaving = S.L('cabins').filter(c => c.guest && c.guest.to && [today, ymd(now + DAY)].includes(ymd(c.guest.to)))
+      .filter(c => !S.L('tasks').some(t => t.unit === c._id && t.status !== 'done' && /vaihto/i.test(t.title)))
+    if (leaving.length) {
+      const who = (S.set('settings', 'staff').maint || [])[0] || 'Huolto'
+      const lines = leaving.sort((a, b) => a.guest.to - b.guest.to).map(c => `${dm(c.guest.to)} ${cabinName(S, c._id)}: vieras lähtee klo ${co}${S.L('faults').some(f => f.sled === c._id && f.status !== 'done') ? ', avoin vika korjattava samalla' : ''}`)
+      const text = `Hei ${who.split(' ')[0]}! Vaihtotarkastukset:\n${lines.join('\n')}\nKirjaa tarkastus mökin tagista tai sovelluksesta: {ORIGIN}/#huolto`
+      drafts.push({
+        id: 'mvaihto-' + today, title: `Vaihtotarkastukset: ${leaving.length} mökkiä tänään tai huomenna`, level: 'info',
+        summary: 'Agentti ajoitti tarkastukset vieraiden lähtöpäiville.', sections: [{ h: 'Mökit', items: lines }],
+        copy: [{ label: 'Viesti huoltoon', text, origin: true }], links: [{ label: 'Lähetä WhatsAppilla: ' + who, wa: { to: who, text } }],
+        approveLabel: 'Hyväksy: tee tehtävät', approveHelp: `${who} saa jokaisesta mökistä tehtävän lähtöpäivälle.`,
+        payload: { who, cabins: leaving.map(c => ({ id: c._id, to: c.guest.to })) }
+      })
+    }
+    for (const c of S.L('cabins').filter(c => c.guest && c.guest.to > now && typeof c.temp === 'number' && c.temp < 18 && now - (c.tempAt || 0) < 12 * 3600000)) {
+      if (cf.some(f => f.sled === c._id && /lämm/i.test((f.items || []).join(' ') + f.note))) continue
+      const who = whoFixes(S, { items: ['Lämmitys'] })
+      drafts.push({
+        id: 'mkylma-' + c._id + '-' + today, title: `${cabinName(S, c._id)} on kylmä: ${c.temp.toFixed(1)} °C`, level: 'risk',
+        summary: `Mökissä on vieras. Sisälämpö on alle 18 °C (mitattu ${hm(c.tempAt)}).`, sections: [{ h: 'Ehdotus', items: [`Tee vika "Lämmitys" ja anna se tekijälle ${who}`, 'Soita vieraalle ja tarjoa lisälämmitin'] }],
+        approveLabel: `Tee vika ja anna: ${who}`, approveHelp: 'Vika kirjataan kiireelliseksi, ja tekijä näkee sen Huolto-listassa.',
+        payload: { cabin: c._id, who, temp: c.temp }
+      })
+    }
+    return { status: `${cf.length} avointa mökkivikaa · ${cf.filter(f => !f.assignee).length} ilman tekijää · ${leaving.length} vaihtoa tulossa.`, drafts }
+  }
+
   // 4. Safety document / Tukes
   RUN.tukes = async S => {
     const now = Date.now(), month = ymd(now).slice(0, 7), since = Date.parse(month + '-01T00:00:00+02:00')
@@ -412,7 +480,6 @@ export function setupAgents({ db, putDoc, askAI, aiOn }) {
     const now = Date.now(), drafts = []
     const waiting = [
       ...S.L('rreq').filter(r => r.status === 'open' && now - r.at > 15 * 60000 && now - r.at < DAY).map(r => ({ col: 'rreq', id: r._id, at: r.at, text: `${r.table || r.cabin || ''}: ${{ waiter: 'kutsu tarjoilijalle', bill: 'laskupyyntö', allergy: 'allergiakysymys', question: 'kysymys', reception: 'kysymys vastaanotolle' }[r.kind] || r.kind}${r.q ? ' "' + r.q + '"' : ''}` })),
-      ...S.L('faults').filter(f => f.kind === 'cabin' && f.status === 'open' && now - f.at > 30 * 60000 && now - f.at < 3 * DAY).map(f => ({ col: 'faults', id: f._id, at: f.at, text: `${f.sled}: ${f.note}${f.fromGuest ? ' (vieras)' : ''}` }))
     ]
     if (waiting.length) drafts.push({
       id: 'odottaa-' + ymd(now) + '-' + hour(now), title: `${waiting.length} vieraan pyyntöä odottaa vastausta`, level: 'warn',
@@ -544,6 +611,16 @@ export function setupAgents({ db, putDoc, askAI, aiOn }) {
     },
     ennuste(d, u) { for (const it of d.payload.items) task('Ennakkohuolto: ' + it.name + ' (' + it.why + ')', null, it.id, u.name); return d.payload.items.length + ' huoltotehtävää luotu.' },
     tukes() { return 'Raportti hyväksytty.' },
+    mvika(d) { const f = get('faults', d.payload.fault); if (f) putDoc('faults', d.payload.fault, { ...f, assignee: d.payload.who }); return `Vika annettu: ${d.payload.who}. Lähetä vielä WhatsApp-viesti.` },
+    mmuistutus(d) { const f = get('faults', d.payload.fault); if (f) putDoc('faults', d.payload.fault, { ...f, remindedAt: Date.now() }); return 'Merkitty muistutetuksi.' },
+    mvaihto(d, u) {
+      for (const c of d.payload.cabins) {
+        const id = 'ag' + randomBytes(6).toString('hex')
+        putDoc('tasks', id, { title: 'Vaihtotarkastus vieraan lähdettyä', assignee: d.payload.who, unit: c.id, at: Date.now(), due: c.to, prio: 'normal', status: 'open', createdBy: 'Agentti · ' + u.name })
+      }
+      return d.payload.cabins.length + ' tehtävää luotu.'
+    },
+    mkylma(d, u) { putDoc('faults', 'f' + randomBytes(8).toString('hex'), { sled: d.payload.cabin, kind: 'cabin', at: Date.now(), by: 'Agentti · ' + u.name, items: ['Lämmitys'], sev: 'high', note: `Sisälämpö ${d.payload.temp.toFixed(1)} °C, vieras mökissä`, status: 'open', assignee: d.payload.who }); return `Vika kirjattu ja annettu: ${d.payload.who}.` },
     'tukes-ilm'(d, u) { const i = get('incidents', d.payload.incident); if (i) putDoc('incidents', d.payload.incident, { ...i, reviewed: true, reviewedAt: Date.now(), reviewedBy: u.name }); return 'Poikkeama merkitty käsitellyksi.' },
     vahinko(d, u) { const i = get('incidents', d.payload.incident); if (i) putDoc('incidents', d.payload.incident, { ...i, damagePack: Date.now() }); return 'Vahinkopaketti valmis ladattavaksi.' },
     tilaus(d, u) {
@@ -627,8 +704,11 @@ export function setupAgents({ db, putDoc, askAI, aiOn }) {
   const LEVEL = { risk: ['Riski', 'lv-risk'], warn: ['Huomio', 'lv-warn'], info: ['Tieto', 'lv-info'] }
   function draftCard(d, origin) {
     const a = AG[d.agent] || {}, [ln, lc] = LEVEL[d.level] || LEVEL.info
-    const copies = (d.copy || []).map(c => { const t = c.link ? c.text.replace('{LINK}', origin + '/palaute/' + d.payload.token) : c.text; return `<div class="cp"><div class="cph"><b>${esc(c.label)}</b><button type="button" class="sec small" data-copy>Kopioi</button></div><textarea readonly rows="${Math.min(8, t.split('\n').length + 1)}">${esc(t)}</textarea></div>` }).join('')
-    const links = (d.links || []).map(l => `<a class="btn sec small" href="${esc(l.href)}">${esc(l.label)}</a>`).join('')
+    const copies = (d.copy || []).map(c => { const t = (c.link ? c.text.replace('{LINK}', origin + '/palaute/' + d.payload.token) : c.text).replace(/\{ORIGIN\}/g, origin); return `<div class="cp"><div class="cph"><b>${esc(c.label)}</b><button type="button" class="sec small" data-copy>Kopioi</button></div><textarea readonly rows="${Math.min(8, t.split('\n').length + 1)}">${esc(t)}</textarea></div>` }).join('')
+    const links = (d.links || []).map(l => {
+      if (l.wa) { const ph = phoneOf(l.wa.to); return `<a class="btn wa small" target="_blank" rel="noopener" href="${esc('https://wa.me/' + ph + '?text=' + encodeURIComponent(l.wa.text.replace(/\{ORIGIN\}/g, origin)))}">${esc(l.label)}</a>${ph ? '' : `<small>${esc(l.wa.to)}: ei puhelinnumeroa. Lisää se Käyttäjät ja roolit -sivulla, niin viesti menee suoraan hänelle.</small>`}` }
+      return `<a class="btn sec small" href="${esc(l.href)}">${esc(l.label)}</a>`
+    }).join('')
     const done = d.status !== 'new'
     return `<article class="card draft ${lc}" id="${esc(d._id)}"><div class="dh"><span class="ai">${a.icon || ''}</span><div><small>${esc(a.name)} · ${new Intl.DateTimeFormat('fi-FI', { timeZone: TZ, day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d.updated || d.created)}</small><h3>${esc(d.title)}</h3></div><i class="lv">${ln}</i></div>
 <p>${esc(d.summary)}</p>
