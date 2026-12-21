@@ -354,30 +354,30 @@ export function setupMonitor({ db, putDoc, getDoc, colList, publicUrl, onFault }
 
   /* ---------- page ---------- */
   function show(s, C) {
-    const c = cfg(), guest = occupied(C[s.cabin])
-    const B = (val, bad) => ({ val, bad })
+    const c = cfg(), guest = occupied(C[s.cabin]), now = Date.now()
+    const B = (val, bad, plain) => ({ val, bad: !!bad, plain })
     switch (s.kind) {
-      case 'temp': return typeof s.temp === 'number' ? B(fmt(s.temp) + ' °C' + (typeof s.hum === 'number' ? ` · ${Math.round(s.hum)} %` : ''), s.temp < (guest ? c.guestMin : c.emptyMin) || (s.hum || 0) >= c.humMax) : null
-      case 'leak': return typeof s.leak === 'boolean' ? B(s.leak ? 'VETTÄ!' : 'Kuiva', s.leak) : null
-      case 'door': return typeof s.door === 'boolean' ? B(s.door ? 'AUKI' : 'Kiinni', s.door) : null
+      case 'temp': return typeof s.temp === 'number' ? B(`Lämpö ${fmt(s.temp)} °C${typeof s.hum === 'number' ? ` · kosteus ${Math.round(s.hum)} %` : ''}`, s.temp < (guest ? c.guestMin : c.emptyMin) || (s.hum || 0) >= c.humMax) : null
+      case 'leak': return typeof s.leak === 'boolean' ? B(s.leak ? 'VESIVUOTO!' : 'Ei vesivuotoa', s.leak) : null
+      case 'door': return typeof s.door === 'boolean' ? B(s.door ? 'Ovi AUKI' : 'Ovi kiinni', s.door) : null
       case 'power': return typeof s.power === 'boolean' ? B(s.power ? 'Sähköt päällä' : 'SÄHKÖKATKO', !s.power) : null
       case 'smoke': return typeof s.smoke === 'boolean' ? B(s.smoke ? 'SAVUA!' : 'Ei savua', s.smoke) : null
-      case 'co': return s.co === undefined ? null : B(s.co === true ? 'HÄKÄÄ!' : s.co === false ? 'Ei häkää' : s.co + ' ppm', s.co === true || s.co >= c.coMax)
-      case 'sauna': { const on = s.sauna === true || (typeof s.temp === 'number' && s.temp >= c.saunaOnTemp); return B((on ? 'Päällä' + (s.saunaSince ? ' ' + mins(Date.now() - s.saunaSince) : '') : 'Pois') + (typeof s.temp === 'number' ? ` · ${Math.round(s.temp)} °C` : ''), on && s.saunaSince && Date.now() - s.saunaSince >= c.saunaMaxMin * MIN) }
-      case 'heat': return s.heat === undefined ? null : B(s.heatErr ? 'VIKA' : s.heat ? 'Käy' : 'Pysähdyksissä', s.heatErr || !s.heat)
-      case 'lock': return typeof s.lock === 'boolean' ? B(s.lock ? 'Lukossa' : 'Lukitsematta', !s.lock && !guest) : null
-      case 'hottub': { const p = []; if (typeof s.temp === 'number') p.push(fmt(s.temp) + ' °C'); if (typeof s.ph === 'number') p.push('pH ' + fmt(s.ph)); if (typeof s.cl === 'number') p.push('Cl ' + fmt(s.cl)); return p.length ? B(p.join(' · '), (s.temp > c.tubMax) || (typeof s.ph === 'number' && (s.ph < c.phMin || s.ph > c.phMax)) || (typeof s.cl === 'number' && (s.cl < c.clMin || s.cl > c.clMax))) : null }
-      case 'snow': return typeof s.snow === 'number' ? B(Math.round(s.snow) + ' kg/m²', s.snow >= c.snowMax) : null
-      case 'water': return typeof s.flow === 'number' ? B(s.flow > 0 ? `Virtaa ${fmt(s.flow)} l/min${s.flowSince ? ' · ' + mins(Date.now() - s.flowSince) : ''}` : 'Ei virtausta', s.flow > 0 && s.flowSince && Date.now() - s.flowSince >= c.flowMaxMin * MIN) : null
-      case 'energy': return typeof s.kwh === 'number' || typeof s.watts === 'number' ? B([typeof s.watts === 'number' ? fmt(s.watts / 1000) + ' kW nyt' : '', typeof s.kwh === 'number' && typeof s.kwhStart === 'number' ? fmt(s.kwh - s.kwhStart) + ' kWh tänään' : typeof s.kwh === 'number' ? fmt(s.kwh, 0) + ' kWh' : ''].filter(Boolean).join(' · '), false) : null
-      case 'presence': return typeof s.presence === 'boolean' ? B(s.presence ? 'Joku paikalla' : 'Tyhjä', false) : null
-      case 'noise': return typeof s.noise === 'number' ? B(Math.round(s.noise) + ' dB', s.noise >= c.noiseMax) : null
+      case 'co': return s.co === undefined ? null : B(s.co === true ? 'HÄKÄÄ!' : s.co === false ? 'Ei häkää' : `${s.co >= c.coMax ? 'HÄKÄÄ' : 'Häkä'} ${s.co} ppm`, s.co === true || s.co >= c.coMax)
+      case 'sauna': { const on = s.sauna === true || (typeof s.temp === 'number' && s.temp >= c.saunaOnTemp); return B((on ? 'Sauna päällä' + (s.saunaSince ? ' ' + mins(now - s.saunaSince) : '') : 'Sauna pois päältä') + (typeof s.temp === 'number' ? ` · ${Math.round(s.temp)} °C` : ''), on && s.saunaSince && now - s.saunaSince >= c.saunaMaxMin * MIN) }
+      case 'heat': return s.heat === undefined ? null : B(s.heatErr ? 'Lämmitys: VIKA' : s.heat ? 'Lämmitys käy' : 'Lämmitys pysähdyksissä', s.heatErr || !s.heat)
+      case 'lock': return typeof s.lock === 'boolean' ? B(s.lock ? 'Ovi lukossa' : 'Ovi lukitsematta', !s.lock && !guest) : null
+      case 'hottub': { const p = []; if (typeof s.temp === 'number') p.push(fmt(s.temp) + ' °C'); if (typeof s.ph === 'number') p.push('pH ' + fmt(s.ph)); if (typeof s.cl === 'number') p.push('kloori ' + fmt(s.cl)); return p.length ? B('Poreamme ' + p.join(' · '), (s.temp > c.tubMax) || (typeof s.ph === 'number' && (s.ph < c.phMin || s.ph > c.phMax)) || (typeof s.cl === 'number' && (s.cl < c.clMin || s.cl > c.clMax))) : null }
+      case 'snow': return typeof s.snow === 'number' ? B(`Lunta katolla ${Math.round(s.snow)} kg/m²`, s.snow >= c.snowMax) : null
+      case 'water': return typeof s.flow === 'number' ? B(s.flow > 0 ? `Vesi virtaa ${fmt(s.flow)} l/min${s.flowSince ? ' · ' + mins(now - s.flowSince) : ''}` : 'Vesi ei virtaa', s.flow > 0 && s.flowSince && now - s.flowSince >= c.flowMaxMin * MIN) : null
+      case 'energy': return typeof s.kwh === 'number' || typeof s.watts === 'number' ? B('Sähkö ' + [typeof s.watts === 'number' ? fmt(s.watts / 1000) + ' kW nyt' : '', typeof s.kwh === 'number' && typeof s.kwhStart === 'number' ? fmt(s.kwh - s.kwhStart) + ' kWh tänään' : typeof s.kwh === 'number' ? fmt(s.kwh, 0) + ' kWh' : ''].filter(Boolean).join(' · '), false, true) : null
+      case 'presence': return typeof s.presence === 'boolean' ? B(s.presence ? 'Mökissä on joku' : 'Mökki on tyhjä', false, true) : null
+      case 'noise': return typeof s.noise === 'number' ? B(`Melu ${Math.round(s.noise)} dB`, s.noise >= c.noiseMax) : null
     }
     return null
   }
   const tile = (s, C) => {
-    const k = KINDS[s.kind] || {}, v = show(s, C) || { val: '–', bad: false }
-    return `<div class="sens${v.bad ? ' bad' : ''}"><span aria-hidden="true">${k.icon || ''}</span><div><b>${esc(v.val)}</b><small>${esc(s.name || k.name)} · ${s.lastAt ? hm(s.lastAt) : 'ei vielä lukemia'}${typeof s.battery === 'number' && s.battery < 20 ? ' · 🔋 ' + s.battery + ' %' : ''}</small></div></div>`
+    const k = KINDS[s.kind] || {}, v = show(s, C) || { val: (k.name || 'Anturi') + ': ei vielä lukemia', bad: false, plain: true }
+    return `<div class="sens${v.bad ? ' bad' : ''}"><span aria-hidden="true">${k.icon || ''}</span><div><b>${esc(v.val)}${v.bad ? ' ⚠️' : v.plain ? '' : ' <span class="okt">✓ OK</span>'}</b><small>${esc(s.name || k.name)}${s.lastAt ? ' · mitattu ' + hm(s.lastAt) : ''}${typeof s.battery === 'number' && s.battery < 20 ? ' · 🔋 ' + s.battery + ' %' : ''}</small></div></div>`
   }
 
   const ORDER = Object.keys(KINDS)
