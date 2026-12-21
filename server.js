@@ -9,6 +9,7 @@ import { dirname, join, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setupAgents } from './agents.js'
 import { setupMonitor, KINDS } from './monitor.js'
+import { setupCabinOps, TRADES } from './cabinops.js'
 
 const ROOT = dirname(fileURLToPath(import.meta.url))
 const DATA_DIR = process.env.DATA_DIR || join(ROOT, 'data')
@@ -21,7 +22,7 @@ const AI_MODEL = process.env.AI_MODEL || 'claude-haiku-5-5'
 
 /* ---------- roles ---------- */
 export const ROLES = {
-  asiakas: 'Asiakas', opas: 'Opas', huolto: 'Huolto', ravintola: 'Ravintola', vastuu: 'Vastuuhenkilö', johto: 'Johto'
+  asiakas: 'Asiakas', opas: 'Opas', huolto: 'Huolto', siivous: 'Siivous ja vaihto', korjaaja: 'Korjaaja', ravintola: 'Ravintola', vastuu: 'Vastuuhenkilö', johto: 'Johto'
 }
 const COLS = ['fleet', 'checks', 'faults', 'incidents', 'acks', 'settings', 'cabins', 'turns', 'types', 'assets', 'logs', 'tasks', 'tables', 'rreq', 'groups', 'aiq']
 const canWrite = u => !!u && u.roles.some(r => r !== 'asiakas')
@@ -40,7 +41,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, username TEXT NOT NULL, expires INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS invites (token TEXT PRIMARY KEY, username TEXT NOT NULL, expires INTEGER NOT NULL);
 `)
-for (const col of ['email', 'phone']) { try { db.exec(`ALTER TABLE users ADD COLUMN ${col} TEXT`) } catch (e) { /* already there */ } }
+for (const col of ['email', 'phone', 'trades']) { try { db.exec(`ALTER TABLE users ADD COLUMN ${col} TEXT`) } catch (e) { /* already there */ } }
 const q = {
   allDocs: db.prepare('SELECT col, id, data, dev FROM docs'),
   getDoc: db.prepare('SELECT data, dev FROM docs WHERE col = ? AND id = ?'),
@@ -49,7 +50,8 @@ const q = {
   countDocs: db.prepare('SELECT COUNT(*) AS n FROM docs'),
   putBlob: db.prepare('INSERT INTO blobs (id, type, data, created) VALUES (?, ?, ?, ?)'),
   getBlob: db.prepare('SELECT type, data FROM blobs WHERE id = ?'),
-  users: db.prepare('SELECT username, name, roles, created, email, phone FROM users ORDER BY name'),
+  users: db.prepare('SELECT username, name, roles, created, email, phone, trades FROM users ORDER BY name'),
+  setTrades: db.prepare('UPDATE users SET trades = ? WHERE username = ?'),
   setContact: db.prepare('UPDATE users SET email = ?, phone = ? WHERE username = ?'),
   addInvite: db.prepare('INSERT INTO invites (token, username, expires) VALUES (?, ?, ?)'),
   invite: db.prepare('SELECT i.username, i.expires, u.name FROM invites i JOIN users u ON u.username = i.username WHERE i.token = ?'),
@@ -206,6 +208,8 @@ const ROLE_HELP = {
   asiakas: 'Näkee mökit ja pöydät asiakkaan silmin',
   opas: 'Lähtötarkastukset, viat ja poikkeamat',
   huolto: 'Huollon tehtävälista ja korjaukset',
+  siivous: 'Mökkien vaihtopäivä: siivous, liinavaatteet, minibaari, sauna ja takka, vahingot kuvineen',
+  korjaaja: 'Mökkien viat, talven työt ja määräaikaiset tarkastukset ammatin mukaan',
   ravintola: 'Pöytien pyynnöt, keittiö ja ruokalista',
   vastuu: 'Kaikki yksityiskohdat, kohteet, tagit ja raportit',
   johto: 'Tilannekuva, raportit ja käyttäjien hallinta'
@@ -249,6 +253,7 @@ function inviteBox(req, u, token) {
 }
 function usersPage(req, me, msg = '', err = '', invite = null) {
   const users = q.users.all().map(u => ({ ...u, roles: JSON.parse(u.roles) }))
+  const tradeBoxes = sel => `<fieldset><legend>Korjaajan ammatit</legend><small class="muted">Koskee Korjaaja-roolia. Agentti ohjaa viat näiden mukaan.</small><div class="roles">${Object.entries(TRADES).map(([k, v]) => `<label class="chk"><input type="checkbox" name="trades" value="${k}" ${sel.includes(k) ? 'checked' : ''}><span><b>${v}</b></span></label>`).join('')}</div></fieldset>`
   const boxes = (sel, name = 'roles') => Object.entries(ROLES).map(([k, v]) => `<label class="chk"><input type="checkbox" name="${name}" value="${k}" ${sel.includes(k) ? 'checked' : ''}><span><b>${v}</b><small>${ROLE_HELP[k]}</small></span></label>`).join('')
   return shell('Käyttäjät', `<p><a href="/#johto">← Takaisin sovellukseen</a></p><h1>Käyttäjät</h1>
 ${msg ? `<p class="ok" role="status">${esc(msg)}</p>` : ''}${err ? `<p class="err" role="alert">${esc(err)}</p>` : ''}
@@ -259,7 +264,7 @@ ${invite ? inviteBox(req, invite.user, invite.token) : ''}
 <label>Käyttäjätunnus<input name="username" required maxlength="40" autocapitalize="none" pattern="[A-Za-z0-9._-]{2,40}" placeholder="Esim. aino"></label></div>
 <div class="row"><label>Puhelin (WhatsApp)<input name="phone" type="tel" maxlength="30" placeholder="040 123 4567"><small>Valinnainen</small></label>
 <label>Sähköposti<input name="email" type="email" maxlength="120" placeholder="aino@yritys.fi"><small>Valinnainen</small></label></div>
-<fieldset><legend>Roolit</legend><div class="roles">${boxes(['opas'])}</div></fieldset>
+<fieldset><legend>Roolit</legend><div class="roles">${boxes(['opas'])}</div></fieldset>${tradeBoxes([])}
 <button>Luo käyttäjä ja kutsu</button><p class="muted">Seuraavaksi voit lähettää kutsun WhatsAppilla tai sähköpostilla. Käyttäjä valitsee salasanansa itse.</p></form></div>
 <h2 style="margin-top:28px">Kaikki käyttäjät (${users.length})</h2>
 ${users.map(u => `<details class="card user"><summary><span><b>${esc(u.name)}</b> <small>${esc(u.username)}</small></span><span class="tags">${u.roles.map(r => `<i>${esc(ROLES[r] || r)}</i>`).join('')}</span></summary>
@@ -268,7 +273,7 @@ ${users.map(u => `<details class="card user"><summary><span><b>${esc(u.name)}</b
 <div class="row"><label>Nimi<input name="name" required maxlength="60" value="${esc(u.name)}"></label>
 <label>Puhelin (WhatsApp)<input name="phone" type="tel" maxlength="30" value="${esc(u.phone || '')}"></label>
 <label>Sähköposti<input name="email" type="email" maxlength="120" value="${esc(u.email || '')}"></label></div>
-<fieldset><legend>Roolit</legend><div class="roles">${boxes(u.roles)}</div></fieldset><button class="sec">Tallenna muutokset</button></form>
+<fieldset><legend>Roolit</legend><div class="roles">${boxes(u.roles)}</div></fieldset>${tradeBoxes(JSON.parse(u.trades || '[]'))}<button class="sec">Tallenna muutokset</button></form>
 ${u.username !== me.username ? `<form method="post" action="/kayttajat"><input type="hidden" name="op" value="del"><input type="hidden" name="username" value="${esc(u.username)}"><button class="danger">Poista käyttäjä</button></form>` : '<p class="muted">Tämä olet sinä.</p>'}
 </details>`).join('')}`)
 }
@@ -280,7 +285,8 @@ function invitePage(name, username, msg = '') {
 <label>Salasana uudelleen<input name="password2" type="password" required minlength="10" autocomplete="new-password"></label>
 <button>Tallenna ja kirjaudu</button></form></div>`)
 }
-const homeFor = roles => '#' + (['johto', 'vastuu', 'opas', 'huolto', 'ravintola'].find(r => roles.includes(r)) || 'asiakas')
+const homeFor = roles => { const r = ['johto', 'vastuu', 'opas', 'huolto', 'ravintola', 'siivous', 'korjaaja'].find(r => roles.includes(r)); return r === 'siivous' ? '/vaihto' : r === 'korjaaja' ? '/korjaus' : '/#' + (r || 'asiakas') }
+const pickTrades = f => [...new Set(f.getAll('trades'))].filter(t => TRADES[t])
 const pickRoles = f => [...new Set(f.getAll('roles'))].filter(r => ROLES[r])
 
 /* ---------- AI (optional, needs ANTHROPIC_API_KEY) ---------- */
@@ -295,9 +301,13 @@ async function askAI(prompt) {
   return (d.content || []).filter(c => c.type === 'text').map(c => c.text).join('')
 }
 
-/* ---------- agents ---------- */
+/* ---------- cabin field work and agents ---------- */
+const putAny = (col, id, data) => { q.putDoc.run(col, id, JSON.stringify(data), null, Date.now()); if (COLS.includes(col)) broadcast(col, id, data, null) }
+const listUsers = () => q.users.all().map(u => ({ ...u, roles: JSON.parse(u.roles), trades: JSON.parse(u.trades || '[]') }))
+const cabinOps = setupCabinOps({ db, putDoc: putAny, users: listUsers })
+try { cabinOps.seedSample() } catch (e) { console.error('cabin sample', e) }
 const agents = setupAgents({
-  db, aiOn: !!AI_KEY, askAI,
+  db, aiOn: !!AI_KEY, askAI, cabinOps,
   putDoc: (col, id, data) => { q.putDoc.run(col, id, JSON.stringify(data), null, Date.now()); if (COLS.includes(col)) broadcast(col, id, data, null) }
 })
 try { agents.seedSample() } catch (e) { console.error('agent sample', e) }
@@ -314,7 +324,7 @@ const monitor = setupMonitor({
 })
 try { monitor.seedSample() } catch (e) { console.error('monitor sample', e) }
 setInterval(() => { try { monitor.tick() } catch (e) { console.error('monitor', e) } }, 60000)
-const canMonitor = u => !!u && u.roles.some(r => r === 'johto' || r === 'vastuu' || r === 'huolto')
+const canMonitor = u => !!u && u.roles.some(r => ['johto', 'vastuu', 'huolto', 'korjaaja'].includes(r))
 const origin = req => (SECURE ? 'https://' : 'http://') + req.headers.host
 
 /* ---------- request handling ---------- */
@@ -327,7 +337,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/healthz') return send(res, 200, 'text/plain', 'ok')
 
     // Static assets
-    const st = { '/agentit.js': 'agentit.js', '/valvonta.js': 'valvonta.js', '/pq.js': 'pq.js', '/sw.js': 'sw.js', '/pages.css': 'pages.css', '/manifest.webmanifest': 'manifest.webmanifest' }[p] || (/^\/icons\/[a-z0-9-]+\.(png|svg)$/.test(p) ? p.slice(1) : null)
+    const st = { '/kentta.js': 'kentta.js', '/valvonta.js': 'valvonta.js', '/agentit.js': 'agentit.js', '/pq.js': 'pq.js', '/sw.js': 'sw.js', '/pages.css': 'pages.css', '/manifest.webmanifest': 'manifest.webmanifest' }[p] || (/^\/icons\/[a-z0-9-]+\.(png|svg)$/.test(p) ? p.slice(1) : null)
     if (st && m === 'GET') {
       const extra = { 'Cache-Control': st.startsWith('icons/') ? 'public, max-age=604800' : 'no-cache' }
       if (st === 'sw.js') extra['Service-Worker-Allowed'] = '/'
@@ -360,8 +370,8 @@ const server = http.createServer(async (req, res) => {
       const u = q.user.get(String(f.get('username') || '').trim().toLowerCase())
       if (!u || !checkPass(String(f.get('password') || ''), u.hash)) return send(res, 401, 'text/html; charset=utf-8', loginPage('Käyttäjätunnus tai salasana oli väärä.', safeNext))
       const roles = JSON.parse(u.roles)
-      const home = safeNext || homeFor(roles)
-      return redirect(res, '/' + home, { 'Set-Cookie': startSession(res, u.username) })
+      const home = safeNext ? '/' + safeNext : homeFor(roles)
+      return redirect(res, home, { 'Set-Cookie': startSession(res, u.username) })
     }
     if (p === '/aloitus' && m === 'POST') {
       if (q.countUsers.get().n !== 0) return redirect(res, '/kirjaudu')
@@ -390,7 +400,7 @@ const server = http.createServer(async (req, res) => {
       if (pass.length < 10) return send(res, 400, 'text/html; charset=utf-8', invitePage(inv.name, inv.username, 'Salasanassa pitää olla vähintään 10 merkkiä.'))
       if (pass !== String(f.get('password2') || '')) return send(res, 400, 'text/html; charset=utf-8', invitePage(inv.name, inv.username, 'Salasanat eivät olleet samat.'))
       q.setPass.run(hashPass(pass), inv.username); q.delInvites.run(inv.username); q.delUserSessions.run(inv.username)
-      return redirect(res, '/' + homeFor(JSON.parse(q.user.get(inv.username).roles)), { 'Set-Cookie': startSession(res, inv.username) })
+      return redirect(res, homeFor(JSON.parse(q.user.get(inv.username).roles)), { 'Set-Cookie': startSession(res, inv.username) })
     }
 
     // User management (Johto)
@@ -408,6 +418,7 @@ const server = http.createServer(async (req, res) => {
         if (!name || !roles.length) return page('', 'Anna nimi ja vähintään yksi rooli.')
         q.addUser.run(un, name.slice(0, 60), hashPass(randomBytes(24).toString('hex')), JSON.stringify(roles), Date.now())
         q.setContact.run(...contact(), un)
+        q.setTrades.run(JSON.stringify(pickTrades(f)), un)
         return page(`Käyttäjä ${name} luotu. Lähetä hänelle kutsu alta.`, '', { user: q.user.get(un), token: newInvite(un) })
       }
       const target = q.user.get(un)
@@ -419,6 +430,7 @@ const server = http.createServer(async (req, res) => {
         if (un === user.username && !roles.includes('johto')) roles = [...roles, 'johto']
         q.setUser.run(name.slice(0, 60), JSON.stringify(roles), un)
         q.setContact.run(...contact(), un)
+        q.setTrades.run(JSON.stringify(pickTrades(f)), un)
         return page('Tallennettu: ' + name)
       }
       if (op === 'pass') {
@@ -429,6 +441,35 @@ const server = http.createServer(async (req, res) => {
       }
       if (op === 'del' && un !== user.username) { q.delUser.run(un); q.delUserSessions.run(un); return page('Poistettu: ' + target.name) }
       return page('', 'Tuntematon toiminto.')
+    }
+
+    // Field pages: changeover day (Siivous ja vaihto) and cabin repairs (Korjaaja)
+    if (p === '/vaihto' || p.startsWith('/vaihto/') || p === '/korjaus' || p.startsWith('/korjaus/')) {
+      if (!user) return redirect(res, '/kirjaudu')
+      const turnRole = p.startsWith('/vaihto'), H = { 'Cache-Control': 'no-store' }
+      const ok = user.roles.some(r => (turnRole ? ['siivous', 'huolto', 'vastuu', 'johto'] : ['korjaaja', 'huolto', 'vastuu', 'johto']).includes(r))
+      if (!ok) return send(res, 403, 'text/html; charset=utf-8', shell('Ei oikeutta', '<div class="card narrow"><h1>Ei oikeutta</h1><p><a href="/">Takaisin</a></p></div>'))
+      const html = (t, b, st = 200) => send(res, st, 'text/html; charset=utf-8', shell(t, b), H)
+      if (p === '/vaihto') return html('Vaihtopäivä', cabinOps.turnList(user))
+      const vm = p.match(/^\/vaihto\/([A-Za-z0-9_-]{1,40})$/)
+      if (vm) {
+        if (m === 'GET') { const b = cabinOps.turnForm(user, vm[1]); return b ? html('Vaihto', b) : html('Ei löytynyt', '<p>Mökkiä ei löytynyt.</p>', 404) }
+        const r = cabinOps.saveTurn(user, vm[1], await form(req))
+        return r.err ? html('Vaihto', cabinOps.turnForm(user, vm[1], '', r.err), 400) : html('Vaihtopäivä', cabinOps.turnList(user, r.msg))
+      }
+      if (p === '/korjaus/raportti' && m === 'GET') return send(res, 200, 'text/html; charset=utf-8', cabinOps.report(), H)
+      if (p === '/korjaus') {
+        if (m === 'GET') return html('Korjaukset', cabinOps.fixList(user))
+        const f = await form(req), r = cabinOps.faultOp(user, f.get('op'), String(f.get('id') || ''), f)
+        return html('Korjaukset', cabinOps.fixList(user, r.msg, r.err), r.err ? 400 : 200)
+      }
+      const km = p.match(/^\/korjaus\/tyo\/([a-z]{2,20})\/([A-Za-z0-9_-]{1,40})$/)
+      if (km) {
+        if (m === 'GET') { const b = cabinOps.routineForm(user, km[1], km[2]); return b ? html('Työ', b) : html('Ei löytynyt', '<p>Työtä ei löytynyt.</p>', 404) }
+        const r = cabinOps.saveRoutine(user, km[1], km[2], await form(req))
+        return r.err ? html('Työ', cabinOps.routineForm(user, km[1], km[2], '', r.err), 400) : html('Korjaukset', cabinOps.fixList(user, r.msg))
+      }
+      return html('Ei löytynyt', '<p>Sivua ei löytynyt.</p>', 404)
     }
 
     // Agents (Johto and Vastuuhenkilö)
@@ -514,7 +555,7 @@ const server = http.createServer(async (req, res) => {
     // Monitoring page (Huolto, Vastuuhenkilö, Johto)
     if (p === '/valvonta') {
       if (!user) return redirect(res, '/kirjaudu')
-      if (!canMonitor(user)) return send(res, 403, 'text/html; charset=utf-8', shell('Ei oikeutta', '<div class="card narrow"><h1>Ei oikeutta</h1><p>Valvonta näkyy huollolle, vastuuhenkilölle ja johdolle.</p><p><a href="/">Takaisin</a></p></div>'))
+      if (!canMonitor(user)) return send(res, 403, 'text/html; charset=utf-8', shell('Ei oikeutta', '<div class="card narrow"><h1>Ei oikeutta</h1><p>Valvonta näkyy huollolle, korjaajille, vastuuhenkilölle ja johdolle.</p><p><a href="/">Takaisin</a></p></div>'))
       const canAdmin = canAgents(user)
       const view = o => send(res, o.err ? 400 : 200, 'text/html; charset=utf-8', monitor.page({ user, shell, canAdmin, origin: baseUrl(req), ...o }), { 'Cache-Control': 'no-store' })
       if (m === 'GET') return view({})

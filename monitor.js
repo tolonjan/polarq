@@ -230,7 +230,7 @@ export function setupMonitor({ db, putDoc, getDoc, colList, publicUrl, onFault }
     const grid = cabIds.filter(id => sensors.some(s => s.cabin === id)).map(id => {
       const ss = sensors.filter(s => s.cabin === id).sort((a, b) => 'tld'.indexOf(a.kind[0]) - 'tld'.indexOf(b.kind[0]))
       const bad = live.some(a => a.cabin === id && a.status === 'open')
-      return `<div class="card cab${bad ? ' bad' : ''}"><div class="cabh"><b>${esc(C[id]?.name || id)}</b><small>${esc(id)} · ${occupied(C[id], now) ? 'vieras paikalla' : 'tyhjä'}</small></div>${ss.map(s => tile(s, C)).join('')}</div>`
+      return `<div class="card mcab${bad ? ' bad' : ''}"><div class="cabh"><b>${esc(C[id]?.name || id)}</b><small>${esc(id)} · ${occupied(C[id], now) ? 'vieras paikalla' : 'tyhjä'}</small></div>${ss.map(s => tile(s, C)).join('')}</div>`
     }).join('')
     const newSensor = show ? sensors.find(s => s._id === show) : null
     const urlOf = s => origin + '/anturi/' + s.token
