@@ -99,3 +99,7 @@ node tools/import-artifact.mjs <artifactin index.html>
 ```
 
 `public/pq.js` tarjoaa artifactin odottamat palvelut (tietokanta, kuvat, lataukset, tekoäly, sanelu) tämän palvelimen kautta.
+
+## Eläinlääkärin linkki
+
+Kun opas tai huoltaja kirjaa eläimelle **Terveyshuomion**, Eläinten hyvinvointi -agentti tekee Agentit-sivulle luonnoksen ja **Lähetä WhatsAppilla** -napin. Viestissä on salainen linkki `/elainlaakari/<tunniste>`. Sen kautta eläinlääkäri näkee eläimen, havainnon ja kuvan ilman tunnuksia, ottaa tapauksen hoitoon, kirjoittaa hoito-ohjeen (näkyy vian kuvauksessa), päättää saako eläin työskennellä ja merkitsee tapauksen hoidetuksi. Linkki lakkaa toimimasta 7 päivää hoidon jälkeen. Eläinlääkärin nimi ja puhelin tallennetaan kerran luonnoksen kautta (settings/staff.vet, vetPhone).

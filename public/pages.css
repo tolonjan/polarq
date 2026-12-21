@@ -105,3 +105,9 @@ code{background:#0b1120;border:1px solid var(--line);border-radius:6px;padding:1
 .lockc{padding:16px}.lcode{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;margin:8px 0;border-radius:12px;background:#0d1320;border:1px solid #33e5c455}.lcode b{display:block;font-size:30px;letter-spacing:.12em;color:var(--gold)}.lcode small{display:block}
 .sens .okt{color:#8dffc6;font-size:13px;white-space:nowrap}
 .rev .cph small{text-align:right}.rev p{margin:8px 0}.rev.weak{border-color:#ffca7266}.rev form{margin:0}
+/* eläinlääkärin linkki */
+.vet .vst{display:inline-block;padding:4px 10px;border-radius:999px;font-weight:700;font-size:14px}
+.vet .vst.risk{background:#ff5d5d22;color:#ff8a8a}.vet .vst.warn{background:#ffca7222;color:#ffca72}.vet .vst.ok{background:#33e5c422;color:#33e5c4}
+.vet .vimg{max-width:100%;border-radius:12px}
+.vet .vform label{display:block;margin:12px 0}.vet .vform textarea,.vet .vform select{width:100%}
+.vetph{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.vetph input{flex:1 1 140px}
