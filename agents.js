@@ -776,7 +776,7 @@ ${staff.map(p => `<details class="user"><summary><b>${esc(p.name)}</b><span clas
       body = (decided.length ? decided.map(d => draftCard(d, origin)).join('') : '<div class="card"><p class="muted">Ei vielä kuitattuja luonnoksia.</p></div>')
         + `<div class="card"><h2>Vieraiden palautteet</h2>${fb.length ? `<ul>${fb.map(f => `<li>${'★'.repeat(f.stars)}${'☆'.repeat(5 - f.stars)} ${esc(f.what || '')} ${dm(f.at)}${f.text ? ': ' + esc(f.text) : ''}</li>`).join('')}</ul>` : '<p class="muted">Ei vielä palautteita.</p>'}</div>`
     }
-    return shell('Agentit', `<p><a href="/#${isAdminRoles(user) ? 'johto' : 'vastuu'}">← Takaisin sovellukseen</a></p><h1>Agentit</h1><p class="muted">Agentit valmistelevat, sinä päätät.</p>
+    return shell('Agentit', `<p><a href="/#${isAdminRoles(user) ? 'johto' : 'vastuu'}">← Takaisin</a></p><h1>Agentit</h1><p class="muted">Agentit valmistelevat, sinä päätät.</p>
 ${msg ? `<p class="ok" role="status">${esc(msg)}</p>` : ''}${err ? `<p class="err" role="alert">${esc(err)}</p>` : ''}${nav}${body}
 <script src="/agentit.js"></script>`)
   }
