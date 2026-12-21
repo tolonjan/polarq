@@ -18,7 +18,7 @@ export function localTime(s) {
 }
 const newCode = () => String(randomInt(100000, 1000000))
 
-export function setupLocks({ getDoc, putDoc, colList, monitor, apiKey = process.env.SEAM_API_KEY || '', base = process.env.SEAM_URL || 'https://connect.getseam.com' }) {
+export function setupLocks({ getDoc, putDoc, colList, monitor, upcoming = () => null, apiKey = process.env.SEAM_API_KEY || '', base = process.env.SEAM_URL || 'https://connect.getseam.com' }) {
   const on = !!apiKey
   async function seam(path, body = {}) {
     const r = await fetch(base + path, { method: 'POST', headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) })
@@ -55,7 +55,8 @@ export function setupLocks({ getDoc, putDoc, colList, monitor, apiKey = process.
         const d = devices.find(x => x.id === s0.seam)
         if (d && typeof d.locked === 'boolean') monitor.reading(s0._id, { lock: d.locked })
         let s = getDoc('sensors', s0._id); if (!s) continue
-        const cab = getDoc('cabins', s.cabin) || {}, g = cab.guest && cab.guest.to > now ? cab.guest : null
+        // The guest in the cabin now, or the next booked guest (the code is ready before they arrive)
+        const cab = getDoc('cabins', s.cabin) || {}, g = cab.guest && cab.guest.to > now ? cab.guest : upcoming(s.cabin, now)
         const key = g ? `${g.from}-${g.to}-${g.name}` : ''
         const upd = {}
         try {

@@ -12,6 +12,7 @@ import { setupMonitor, KINDS } from './monitor.js'
 import { setupLocks, localTime } from './locks.js'
 import { setupReviews, WIDGET } from './reviews.js'
 import { setupCabinOps, TRADES } from './cabinops.js'
+import { setupStays } from './stay.js'
 
 const ROOT = dirname(fileURLToPath(import.meta.url))
 const DATA_DIR = process.env.DATA_DIR || join(ROOT, 'data')
@@ -326,7 +327,12 @@ const monitor = setupMonitor({
 })
 try { monitor.seedSample() } catch (e) { console.error('monitor sample', e) }
 setInterval(() => { try { monitor.tick() } catch (e) { console.error('monitor', e) } }, 60000)
-const locks = setupLocks({ getDoc: agents.get, putDoc: (col, id, data) => { q.putDoc.run(col, id, JSON.stringify(data), null, Date.now()); if (COLS.includes(col)) broadcast(col, id, data, null) }, colList: agents.colList, monitor })
+/* ---------- guest services: the guest's own page /v/<token> and /vieraat for staff ---------- */
+const stays = setupStays({ getDoc: agents.get, putDoc: putAny, colList: agents.colList, monitor, askAI: AI_KEY ? askAI : null })
+try { stays.seedSample() } catch (e) { console.error('stay sample', e) }
+setInterval(() => stays.tick().catch(e => console.error('stays', e)), 60000)
+const canGuests = u => !!u && u.roles.some(r => ['johto', 'vastuu', 'huolto', 'ravintola'].includes(r))
+const locks = setupLocks({ getDoc: agents.get, putDoc: putAny, colList: agents.colList, monitor, upcoming: stays.upcoming })
 const syncLocks = () => locks.sync().catch(e => console.error('yale', e.message))
 if (locks.on) { setTimeout(syncLocks, 5000); setInterval(syncLocks, 5 * 60000) }
 const reviews = setupReviews({ getDoc: agents.get, putDoc: agents.putDoc, colList: agents.colList, onWeak: () => setTimeout(() => agents.runAll('vieraat').catch(e => console.error('agents', e)), 300) })
@@ -344,7 +350,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/healthz') return send(res, 200, 'text/plain', 'ok')
 
     // Static assets
-    const st = { '/kentta.js': 'kentta.js', '/valvonta.js': 'valvonta.js', '/agentit.js': 'agentit.js', '/pq.js': 'pq.js', '/sw.js': 'sw.js', '/pages.css': 'pages.css', '/manifest.webmanifest': 'manifest.webmanifest' }[p] || (/^\/icons\/[a-z0-9-]+\.(png|svg)$/.test(p) ? p.slice(1) : null)
+    const st = { '/vieras.js': 'vieras.js', '/kentta.js': 'kentta.js', '/valvonta.js': 'valvonta.js', '/agentit.js': 'agentit.js', '/pq.js': 'pq.js', '/sw.js': 'sw.js', '/pages.css': 'pages.css', '/manifest.webmanifest': 'manifest.webmanifest' }[p] || (/^\/icons\/[a-z0-9-]+\.(png|svg)$/.test(p) ? p.slice(1) : null)
     if (st && m === 'GET') {
       const extra = { 'Cache-Control': st.startsWith('icons/') ? 'public, max-age=604800' : 'no-cache' }
       if (st === 'sw.js') extra['Service-Worker-Allowed'] = '/'
@@ -364,6 +370,10 @@ const server = http.createServer(async (req, res) => {
     }
     // Short tag addresses: /m/M-01, /k/K-01, /p/T-01, /o/MK-01
     const tag = p.match(/^\/(m|k|p|o)\/([A-Za-z0-9_-]{1,40})$/)
+    if (tag && m === 'GET' && tag[1] === 'm') { // the guest's own page, if this phone has opened their link
+      const sv = stays.byToken(cookies(req).pq_v), now = Date.now()
+      if (sv && sv.cabin.toUpperCase() === tag[2].toUpperCase() && now > sv.from - 2 * 86400000 && now < sv.to + 86400000) return redirect(res, '/v/' + sv.token)
+    }
     if (tag && m === 'GET') return redirect(res, '/#' + { m: 'mokki-', k: 'kelkka-', p: 'poyta-', o: 'kohde-' }[tag[1]] + tag[2])
 
     // Sign-in
@@ -647,6 +657,46 @@ const server = http.createServer(async (req, res) => {
       const f = await form(req)
       return view(reviews.post(String(f.get('op') || ''), f))
     }
+
+    // The guest's own page (secret link sent before arrival)
+    const vm2 = p.match(/^\/v\/([a-f0-9]{32})(\/manifest\.webmanifest|\/push)?$/)
+    if (vm2) {
+      const sv = stays.byToken(vm2[1]), H = { 'Cache-Control': 'no-store' }
+      if (!sv) return send(res, 404, 'text/html; charset=utf-8', shell('Ei löytynyt', '<div class="card narrow"><h1>Linkki ei ole voimassa</h1><p class="muted">This link is no longer valid. Please contact your host.</p></div>'), H)
+      if (vm2[2] === '/manifest.webmanifest') return send(res, 200, 'application/manifest+json', stays.manifest(sv), H)
+      if (vm2[2] === '/push' && m === 'POST') {
+        let b; try { b = JSON.parse((await readBody(req, 10000)).toString('utf8')) } catch { return json(res, 400, { ok: false }) }
+        const sub = b.sub
+        if (!sub || typeof sub.endpoint !== 'string' || !/^https:\/\//.test(sub.endpoint) || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) return json(res, 400, { ok: false })
+        if (b.op === 'off') { monitor.unsubscribe(sub.endpoint); putAny('stays', sv._id, { ...agents.get('stays', sv._id), aurora: false }); return json(res, 200, { ok: true }) }
+        monitor.subscribe('v:' + sv._id, { endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) } }, baseUrl(req))
+        putAny('stays', sv._id, { ...agents.get('stays', sv._id), aurora: true })
+        return json(res, 200, { ok: true })
+      }
+      if (vm2[2]) return send(res, 404, 'text/plain', 'Ei löytynyt')
+      const keep = 'pq_v=' + sv.token + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + 60 * 86400 + (SECURE ? '; Secure' : '')
+      const lang = url.searchParams.get('l') || ''
+      if (m === 'POST') {
+        const f = await form(req)
+        if (f.get('op') === 'ask' && limited('vask:' + sv._id, 20, 60 * 60000)) return redirect(res, '/v/' + sv.token + '#kysy')
+        if (limited('v:' + ip(req), 60, 10 * 60000)) return send(res, 429, 'text/plain', 'Odota hetki · Please wait')
+        const ok = await stays.post(sv, f)
+        const back = '/v/' + sv.token + '?' + (lang ? 'l=' + encodeURIComponent(lang) + '&' : '') + 'ok=' + ok + '#' + ({ order: 'palvelut', heat: 'sauna', warm: 'lammin' }[ok] || ok || '')
+        return redirect(res, back)
+      }
+      return send(res, 200, 'text/html; charset=utf-8', await stays.page(sv, { lang, ok: url.searchParams.get('ok') || '', vapid: monitor.vapidPublic }), { ...H, 'Set-Cookie': keep })
+    }
+    // Staff: bookings, guest requests and extra services
+    if (p === '/vieraat') {
+      if (!user) return redirect(res, '/kirjaudu')
+      if (!canGuests(user)) return send(res, 403, 'text/html; charset=utf-8', shell('Ei oikeutta', '<div class="card narrow"><h1>Ei oikeutta</h1><p><a href="/">Takaisin</a></p></div>'))
+      const view = o => send(res, o.err ? 400 : 200, 'text/html; charset=utf-8', stays.staffPage({ shell, origin: baseUrl(req), user, ...o }), { 'Cache-Control': 'no-store' })
+      if (m === 'GET') return view({ show: url.searchParams.get('show') || '' })
+      const f = await form(req), r = stays.staffPost(String(f.get('op') || ''), f, user)
+      if (r.id && locks.on) setTimeout(syncLocks, 1000)
+      return view({ ...r, show: r.id || '' })
+    }
+    if (p === '/api/vieraat' && m === 'GET') return json(res, 200, canGuests(user) ? { pending: stays.pendingCount() } : { pending: 0 })
 
     /* ---------- data API ---------- */
     if (p === '/api/snapshot' && m === 'GET') {

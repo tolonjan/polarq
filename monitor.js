@@ -159,11 +159,14 @@ export function setupMonitor({ db, putDoc, getDoc, colList, publicUrl, onFault }
   const occupied = (c, now = Date.now()) => !!(c && c.guest && (!c.guest.to || c.guest.to > now) && (!c.guest.from || c.guest.from < now + 6 * HOUR))
 
   /* ---------- push ---------- */
-  async function pushAll(msg) {
+  // Staff phones only: guests (username "v:<stay>") get their own messages through pushTo.
+  const pushAll = msg => pushSubs(subAll.all().filter(r => !r.username.startsWith('v:')), msg)
+  const pushTo = (username, msg) => pushSubs(subAll.all().filter(r => r.username === username), msg)
+  async function pushSubs(rows, msg) {
     const body = JSON.stringify(msg)
     const subject = process.env.VAPID_SUBJECT || (kvGet.get('origin')?.v) || 'https://polarq.onrender.com'
     let sent = 0
-    await Promise.all(subAll.all().map(async r => {
+    await Promise.all(rows.map(async r => {
       try {
         const sub = JSON.parse(r.sub)
         const res = await fetch(sub.endpoint, { method: 'POST', headers: { Authorization: vapidHeader(sub.endpoint, vapid, subject), TTL: '86400', Urgency: 'high', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream' }, body: encryptPush(body, sub), signal: AbortSignal.timeout(10000) })
@@ -459,7 +462,7 @@ ${past.length ? `<details class="card"><summary><b>Aiemmat hälytykset</b></summ
 <li>Kokeile: lukema näkyy tällä sivulla heti.</li></ol></details>`
   }
 
-  return { reading, byToken, tick, ack, addSensor, seedSample, page, openCount, pushAll, vapidPublic: vapid.pub, cfg, evaluate, saveCfg, ackCleared,
+  return { reading, byToken, tick, ack, addSensor, seedSample, page, openCount, pushAll, pushTo, hasSub: username => subMine.get(username).n > 0, vapidPublic: vapid.pub, cfg, evaluate, saveCfg, ackCleared,
     subscribe: (username, sub, origin) => { subAdd.run(sub.endpoint, username, JSON.stringify(sub), Date.now()); if (origin && /^https:/.test(origin)) kvSet.run('origin', origin) },
     unsubscribe: endpoint => subDel.run(endpoint), parse: parseReading }
 }
