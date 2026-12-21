@@ -9,6 +9,7 @@ import { dirname, join, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setupAgents } from './agents.js'
 import { setupMonitor, KINDS } from './monitor.js'
+import { setupLocks, localTime } from './locks.js'
 import { setupCabinOps, TRADES } from './cabinops.js'
 
 const ROOT = dirname(fileURLToPath(import.meta.url))
@@ -324,6 +325,9 @@ const monitor = setupMonitor({
 })
 try { monitor.seedSample() } catch (e) { console.error('monitor sample', e) }
 setInterval(() => { try { monitor.tick() } catch (e) { console.error('monitor', e) } }, 60000)
+const locks = setupLocks({ getDoc: agents.get, putDoc: (col, id, data) => { q.putDoc.run(col, id, JSON.stringify(data), null, Date.now()); if (COLS.includes(col)) broadcast(col, id, data, null) }, colList: agents.colList, monitor })
+const syncLocks = () => locks.sync().catch(e => console.error('yale', e.message))
+if (locks.on) { setTimeout(syncLocks, 5000); setInterval(syncLocks, 5 * 60000) }
 const canMonitor = u => !!u && u.roles.some(r => ['johto', 'vastuu', 'huolto', 'korjaaja'].includes(r))
 const origin = req => (SECURE ? 'https://' : 'http://') + req.headers.host
 
@@ -557,10 +561,34 @@ const server = http.createServer(async (req, res) => {
       if (!user) return redirect(res, '/kirjaudu')
       if (!canMonitor(user)) return send(res, 403, 'text/html; charset=utf-8', shell('Ei oikeutta', '<div class="card narrow"><h1>Ei oikeutta</h1><p>Valvonta näkyy huollolle, korjaajille, vastuuhenkilölle ja johdolle.</p><p><a href="/">Takaisin</a></p></div>'))
       const canAdmin = canAgents(user)
-      const view = o => send(res, o.err ? 400 : 200, 'text/html; charset=utf-8', monitor.page({ user, shell, canAdmin, origin: baseUrl(req), ...o }), { 'Cache-Control': 'no-store' })
-      if (m === 'GET') return view({})
+      const view = o => send(res, o.err ? 400 : 200, 'text/html; charset=utf-8', monitor.page({ user, shell, canAdmin, origin: baseUrl(req), extra: locks.section, ...o }), { 'Cache-Control': 'no-store' })
+      if (m === 'GET') {
+        const y = url.searchParams.get('yale')
+        if (y && locks.on) { try { await locks.sync() } catch (e) { return view({ err: 'Yale-lukkoja ei saatu haettua: ' + e.message }) } }
+        return view(y === '1' ? { msg: 'Yale-tili yhdistetty. Liitä lukot mökkeihin alla.' } : y === '0' ? { err: 'Yale-tilin yhdistäminen ei onnistunut.' } : {})
+      }
       const f = await form(req), op = f.get('op'), id = String(f.get('id') || '')
       if (op === 'ack') return view({ msg: monitor.ack(id, user) })
+      if (op && op.startsWith('yale-')) {
+        if (!locks.on) return view({ err: 'Yale-lukot eivät ole käytössä (SEAM_API_KEY puuttuu).' })
+        try {
+          if (op === 'yale-lock' || op === 'yale-unlock') { await locks.setLocked(id, op === 'yale-lock'); return view({ msg: op === 'yale-lock' ? 'Ovi lukittu.' : 'Ovi avattu.' }) }
+          if (!canAdmin) return view({ err: 'Tämän tekee vastuuhenkilö tai johto.' })
+          if (op === 'yale-connect') return redirect(res, await locks.connectUrl(baseUrl(req)))
+          if (op === 'yale-sync') { await locks.sync(); return view({ msg: 'Lukot päivitetty.' }) }
+          if (op === 'yale-link') {
+            const cabin = String(f.get('cabin') || ''); if (!agents.get('cabins', cabin)) return view({ err: 'Valitse mökki.' })
+            await locks.link(String(f.get('device') || ''), cabin); return view({ msg: 'Lukko liitetty. Vieraan koodi syntyy itsestään.' })
+          }
+          if (op === 'yale-code') {
+            const from = localTime(f.get('from')), to = localTime(f.get('to')), name = String(f.get('name') || '').trim()
+            if (!name || !(to > from) || to < Date.now()) return view({ err: 'Tarkista nimi ja ajat.' })
+            const c = await locks.addCode(id, { name, from, to }); return view({ msg: `Koodi ${c.code} tehty: ${name}.` })
+          }
+          if (op === 'yale-delcode') { await locks.removeCode(id, String(f.get('code') || '')); return view({ msg: 'Koodi poistettu lukosta.' }) }
+        } catch (e) { return view({ err: 'Yale-lukko ei vastannut: ' + e.message }) }
+      }
+      if (op === 'ackcleared') return view({ msg: monitor.ackCleared(user) })
       if (!canAdmin) return view({ err: 'Anturit ja rajat asettaa vastuuhenkilö tai johto.' })
       if (op === 'add') {
         const cabin = String(f.get('cabin') || ''), kind = String(f.get('kind') || '')
@@ -571,16 +599,12 @@ const server = http.createServer(async (req, res) => {
       if (op === 'del') { if (agents.get('sensors', id)) { db.prepare('DELETE FROM docs WHERE col = ? AND id = ?').run('sensors', id) } return view({ msg: 'Anturi poistettu.' }) }
       if (op === 'test') {
         const s = agents.get('sensors', id); if (!s) return view({ err: 'Anturia ei löytynyt.' })
-        const v = monitor.parse(s.kind, Object.fromEntries([...f].filter(([k]) => !['op', 'id'].includes(k))))
-        if (v.door) v.openFor = monitor.cfg().doorMin
+        const v = monitor.parse(s.kind, Object.fromEntries([...f].filter(([k]) => !['op', 'id', 'ago'].includes(k))))
+        const ago = Number(f.get('ago')); if (ago > 0) v.ago = ago
         monitor.reading(id, v)
         return view({ msg: 'Testilukema lähetetty.' })
       }
-      if (op === 'cfg') {
-        const n = (k, d) => { const x = Number(f.get(k)); return Number.isFinite(x) ? x : d }, c = monitor.cfg()
-        agents.putDoc('settings', 'monitor', { emptyMin: n('emptyMin', c.emptyMin), guestMin: n('guestMin', c.guestMin), doorMin: Math.max(1, n('doorMin', c.doorMin)) })
-        monitor.tick(); return view({ msg: 'Hälytysrajat tallennettu.' })
-      }
+      if (op === 'cfg') { monitor.saveCfg(k => f.get(k)); monitor.tick(); return view({ msg: 'Hälytysrajat tallennettu.' }) }
       return view({ err: 'Tuntematon toiminto.' })
     }
     if (p === '/api/valvonta' && m === 'GET') return json(res, 200, canMonitor(user) ? { open: monitor.openCount() } : { open: 0 })
@@ -653,6 +677,7 @@ const server = http.createServer(async (req, res) => {
       }
       q.putDoc.run(col, id, JSON.stringify(data), dev, Date.now())
       broadcast(col, id, data, dev)
+      if (col === 'cabins' && locks.on) setTimeout(syncLocks, 1000)
       return json(res, 200, { ok: true })
     }
     if (p === '/api/blob' && m === 'POST') {
