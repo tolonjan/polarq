@@ -8,6 +8,7 @@ import { readFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setupAgents } from './agents.js'
+import { setupMonitor, KINDS } from './monitor.js'
 import { setupCabinOps, TRADES } from './cabinops.js'
 
 const ROOT = dirname(fileURLToPath(import.meta.url))
@@ -314,6 +315,16 @@ const runAgents = () => agents.runAll().catch(e => console.error('agents', e))
 setTimeout(runAgents, 3000)
 setInterval(runAgents, 30 * 60000)
 const canAgents = u => !!u && u.roles.some(r => r === 'johto' || r === 'vastuu')
+
+/* ---------- remote monitoring: cabin sensors and alarms ---------- */
+const monitor = setupMonitor({
+  db, putDoc: (col, id, data) => { q.putDoc.run(col, id, JSON.stringify(data), null, Date.now()); if (COLS.includes(col)) broadcast(col, id, data, null) },
+  getDoc: agents.get, colList: agents.colList,
+  onFault: () => setTimeout(() => agents.runAll('mokit').catch(e => console.error('agents', e)), 500)
+})
+try { monitor.seedSample() } catch (e) { console.error('monitor sample', e) }
+setInterval(() => { try { monitor.tick() } catch (e) { console.error('monitor', e) } }, 60000)
+const canMonitor = u => !!u && u.roles.some(r => ['johto', 'vastuu', 'huolto', 'korjaaja'].includes(r))
 const origin = req => (SECURE ? 'https://' : 'http://') + req.headers.host
 
 /* ---------- request handling ---------- */
@@ -326,7 +337,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/healthz') return send(res, 200, 'text/plain', 'ok')
 
     // Static assets
-    const st = { '/kentta.js': 'kentta.js', '/agentit.js': 'agentit.js', '/pq.js': 'pq.js', '/sw.js': 'sw.js', '/pages.css': 'pages.css', '/manifest.webmanifest': 'manifest.webmanifest' }[p] || (/^\/icons\/[a-z0-9-]+\.(png|svg)$/.test(p) ? p.slice(1) : null)
+    const st = { '/kentta.js': 'kentta.js', '/valvonta.js': 'valvonta.js', '/agentit.js': 'agentit.js', '/pq.js': 'pq.js', '/sw.js': 'sw.js', '/pages.css': 'pages.css', '/manifest.webmanifest': 'manifest.webmanifest' }[p] || (/^\/icons\/[a-z0-9-]+\.(png|svg)$/.test(p) ? p.slice(1) : null)
     if (st && m === 'GET') {
       const extra = { 'Cache-Control': st.startsWith('icons/') ? 'public, max-age=604800' : 'no-cache' }
       if (st === 'sw.js') extra['Service-Worker-Allowed'] = '/'
@@ -523,6 +534,65 @@ const server = http.createServer(async (req, res) => {
         await agents.runAll('kortit'); return view({ tab: 'tiedot', msg: 'Lisätty: ' + name })
       }
       return view({ tab: '', err: 'Tuntematon toiminto.' })
+    }
+    // Sensor readings: secret address per sensor, no sign-in (Shelly actions, webhooks, JSON)
+    const am = p.match(/^\/anturi\/([a-f0-9]{32})$/)
+    if (am) {
+      if (limited('anturi:' + am[1], 120, 10 * 60000)) return json(res, 429, { ok: false })
+      const s = monitor.byToken(am[1])
+      if (!s) return json(res, 404, { ok: false, error: 'Tuntematon anturi' })
+      const params = Object.fromEntries(url.searchParams)
+      if (m === 'POST' || m === 'PUT') {
+        const raw = (await readBody(req, 10000)).toString('utf8').trim()
+        if (raw.startsWith('{')) { try { Object.assign(params, JSON.parse(raw)) } catch {} } else if (raw.includes('=')) Object.assign(params, Object.fromEntries(new URLSearchParams(raw)))
+        else if (raw) params.value = raw
+      }
+      const v = monitor.parse(s.kind, params)
+      if (!Object.keys(v).length) return json(res, 400, { ok: false, error: 'Lukemaa ei tunnistettu. Esim. ?temp=21.5, ?leak=1 tai ?door=open' })
+      monitor.reading(s._id, v)
+      return json(res, 200, { ok: true, ...v })
+    }
+    // Monitoring page (Huolto, Vastuuhenkilö, Johto)
+    if (p === '/valvonta') {
+      if (!user) return redirect(res, '/kirjaudu')
+      if (!canMonitor(user)) return send(res, 403, 'text/html; charset=utf-8', shell('Ei oikeutta', '<div class="card narrow"><h1>Ei oikeutta</h1><p>Valvonta näkyy huollolle, korjaajille, vastuuhenkilölle ja johdolle.</p><p><a href="/">Takaisin</a></p></div>'))
+      const canAdmin = canAgents(user)
+      const view = o => send(res, o.err ? 400 : 200, 'text/html; charset=utf-8', monitor.page({ user, shell, canAdmin, origin: baseUrl(req), ...o }), { 'Cache-Control': 'no-store' })
+      if (m === 'GET') return view({})
+      const f = await form(req), op = f.get('op'), id = String(f.get('id') || '')
+      if (op === 'ack') return view({ msg: monitor.ack(id, user) })
+      if (!canAdmin) return view({ err: 'Anturit ja rajat asettaa vastuuhenkilö tai johto.' })
+      if (op === 'add') {
+        const cabin = String(f.get('cabin') || ''), kind = String(f.get('kind') || '')
+        if (!agents.get('cabins', cabin) || !KINDS[kind]) return view({ err: 'Valitse mökki ja anturi.' })
+        const sid = monitor.addSensor({ cabin, kind, name: String(f.get('name') || '').trim().slice(0, 40) })
+        return view({ msg: 'Anturi lisätty. Liitä sen osoite anturiin alla olevan ohjeen mukaan.', show: sid })
+      }
+      if (op === 'del') { if (agents.get('sensors', id)) { db.prepare('DELETE FROM docs WHERE col = ? AND id = ?').run('sensors', id) } return view({ msg: 'Anturi poistettu.' }) }
+      if (op === 'test') {
+        const s = agents.get('sensors', id); if (!s) return view({ err: 'Anturia ei löytynyt.' })
+        const v = monitor.parse(s.kind, Object.fromEntries([...f].filter(([k]) => !['op', 'id'].includes(k))))
+        if (v.door) v.openFor = monitor.cfg().doorMin
+        monitor.reading(id, v)
+        return view({ msg: 'Testilukema lähetetty.' })
+      }
+      if (op === 'cfg') {
+        const n = (k, d) => { const x = Number(f.get(k)); return Number.isFinite(x) ? x : d }, c = monitor.cfg()
+        agents.putDoc('settings', 'monitor', { emptyMin: n('emptyMin', c.emptyMin), guestMin: n('guestMin', c.guestMin), doorMin: Math.max(1, n('doorMin', c.doorMin)) })
+        monitor.tick(); return view({ msg: 'Hälytysrajat tallennettu.' })
+      }
+      return view({ err: 'Tuntematon toiminto.' })
+    }
+    if (p === '/api/valvonta' && m === 'GET') return json(res, 200, canMonitor(user) ? { open: monitor.openCount() } : { open: 0 })
+    if (p === '/api/push' && m === 'POST') {
+      if (!canMonitor(user)) return json(res, 403, { ok: false })
+      let b; try { b = JSON.parse((await readBody(req, 10000)).toString('utf8')) } catch { return json(res, 400, { ok: false }) }
+      if (b.op === 'test') return json(res, 200, { ok: true, sent: await monitor.pushAll({ title: '🔔 PolarQ testihälytys', body: 'Hälytykset toimivat tässä laitteessa.', tag: 'test', url: '/valvonta' }) })
+      const sub = b.sub
+      if (!sub || typeof sub.endpoint !== 'string' || !/^https:\/\//.test(sub.endpoint) || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) return json(res, 400, { ok: false })
+      if (b.op === 'off') { monitor.unsubscribe(sub.endpoint); return json(res, 200, { ok: true }) }
+      monitor.subscribe(user.username, { endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) } }, baseUrl(req))
+      return json(res, 200, { ok: true })
     }
     if (p === '/api/agents' && m === 'GET') return json(res, 200, canAgents(user) ? { pending: agents.pendingCount() } : { pending: 0 })
 

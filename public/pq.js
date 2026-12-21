@@ -70,12 +70,18 @@
 .pq-menu a:hover{background:#1c2537}
 .pq-agents{min-height:40px;display:inline-flex;align-items:center;gap:6px;padding:0 14px;margin-right:8px;border-radius:999px;border:1px solid #33e5c455;background:#10263acc;color:var(--acc,#33e5c4);font-weight:700;font-size:14px;text-decoration:none;white-space:nowrap}
 .pq-agents b{min-width:22px;height:22px;padding:0 6px;border-radius:999px;background:var(--gold,#ffca72);color:#1a1200;display:inline-flex;align-items:center;justify-content:center;font-size:12px}
+.pq-mon.alarm{border-color:#ff8a8a;background:#3a1f22;color:#ffd5d5;animation:pqpulse 1.6s infinite}
+.pq-mon.alarm b{background:#ff6b6b;color:#fff}
+@keyframes pqpulse{50%{box-shadow:0 0 0 6px #ff6b6b33}}
+.pq-alarm{position:fixed;left:50%;top:76px;transform:translateX(-50%);z-index:61;display:flex;flex-direction:column;gap:2px;padding:14px 22px;border-radius:16px;background:#5a1f24;border:1px solid #ff8a8a;color:#fff;text-decoration:none;box-shadow:0 18px 50px #000b;text-align:center}
+.pq-alarm span{color:#ffd5d5;font-size:14px}
 .pq-net{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:60;padding:12px 18px;border-radius:14px;background:#3a1f22;border:1px solid #ff8a8a66;color:#ffd5d5;font-weight:600;box-shadow:0 14px 40px #0009}
 .pq-net a{color:#fff}
 body.guest .pq-acct{display:none}`
   document.head.appendChild(css)
   const ROLE_NAMES = { asiakas: 'Asiakas', opas: 'Opas', huolto: 'Huolto', siivous: 'Siivous ja vaihto', korjaaja: 'Korjaaja', ravintola: 'Ravintola', vastuu: 'Vastuuhenkilö', johto: 'Johto' }
   const AGENTS = !!user && user.roles.some(r => r === 'johto' || r === 'vastuu')
+  const MONITOR = !!user && user.roles.some(r => ['johto', 'vastuu', 'huolto', 'korjaaja'].includes(r))
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
   function addAccount() {
     const top = document.querySelector('header.top')
@@ -87,7 +93,7 @@ body.guest .pq-acct{display:none}`
       const ini = user.name.split(/\s+/).map(s => s[0] || '').join('').slice(0, 2).toUpperCase()
       box.innerHTML = `<button type="button" aria-expanded="false" aria-haspopup="true"><i aria-hidden="true">${esc(ini)}</i><span>${esc(user.name.split(' ')[0])}</span></button>
 <div class="pq-menu" hidden><div class="who"><b>${esc(user.name)}</b><small>${esc(user.roles.map(r => ROLE_NAMES[r] || r).join(' · '))}</small></div>
-${HOME ? `<a href="/#${HOME}">Oma näkymä</a>` : ''}${AGENTS ? '<a href="/agentit">Agentit</a>' : ''}${user.roles.some(r => ['siivous', 'huolto', 'vastuu', 'johto'].includes(r)) ? '<a href="/vaihto">Vaihtopäivä</a>' : ''}${user.roles.some(r => ['korjaaja', 'huolto', 'vastuu', 'johto'].includes(r)) ? '<a href="/korjaus">Korjaukset ja määräaikaiset</a>' : ''}${user.roles.includes('johto') ? '<a href="/kayttajat">Käyttäjät ja roolit</a>' : ''}<a href="/ulos">Kirjaudu ulos</a></div>`
+${HOME ? `<a href="/#${HOME}">Oma näkymä</a>` : ''}${MONITOR ? '<a href="/valvonta">Mökkien valvonta</a>' : ''}${AGENTS ? '<a href="/agentit">Agentit</a>' : ''}${user.roles.some(r => ['siivous', 'huolto', 'vastuu', 'johto'].includes(r)) ? '<a href="/vaihto">Vaihtopäivä</a>' : ''}${user.roles.some(r => ['korjaaja', 'huolto', 'vastuu', 'johto'].includes(r)) ? '<a href="/korjaus">Korjaukset ja määräaikaiset</a>' : ''}${user.roles.includes('johto') ? '<a href="/kayttajat">Käyttäjät ja roolit</a>' : ''}<a href="/ulos">Kirjaudu ulos</a></div>`
       const b = box.querySelector('button'), menu = box.querySelector('.pq-menu')
       b.addEventListener('click', e => { e.stopPropagation(); menu.hidden = !menu.hidden; b.setAttribute('aria-expanded', String(!menu.hidden)) })
       document.addEventListener('click', e => { if (!box.contains(e.target)) { menu.hidden = true; b.setAttribute('aria-expanded', 'false') } })
@@ -103,7 +109,28 @@ ${HOME ? `<a href="/#${HOME}">Oma näkymä</a>` : ''}${AGENTS ? '<a href="/agent
       }).catch(() => {})
       poll(); setInterval(poll, 120000)
     }
+    if (MONITOR) {
+      const a = document.createElement('a')
+      a.className = 'pq-agents pq-mon'; a.href = '/valvonta'
+      let seen = -1
+      const poll = () => fetch('/api/valvonta', { credentials: 'same-origin', cache: 'no-store' }).then(r => r.json()).then(j => {
+        a.classList.toggle('alarm', j.open > 0)
+        a.innerHTML = '<span aria-hidden="true">🔔</span> Valvonta' + (j.open ? ` <b title="Kuittaamattomia hälytyksiä">${j.open}</b>` : '')
+        a.setAttribute('aria-label', 'Mökkien valvonta' + (j.open ? `, ${j.open} hälytystä` : ''))
+        if (seen >= 0 && j.open > seen) alarmNote()
+        seen = j.open
+      }).catch(() => {})
+      poll(); setInterval(poll, 30000)
+      top.insertBefore(a, top.querySelector('.pq-agents'))
+    }
     top.appendChild(box)
+  }
+  function alarmNote() {
+    let n = document.querySelector('.pq-alarm')
+    if (!n) { n = document.createElement('a'); n.className = 'pq-alarm'; n.href = '/valvonta'; n.setAttribute('role', 'alert'); document.body.appendChild(n) }
+    n.innerHTML = '<b>🔔 Uusi hälytys mökistä</b><span>Avaa valvonta</span>'
+    try { const c = new AudioContext(), o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; o.connect(g); g.connect(c.destination); g.gain.setValueAtTime(.2, c.currentTime); o.start(); o.stop(c.currentTime + .6) } catch (e) {}
+    try { navigator.vibrate && navigator.vibrate([300, 120, 300]) } catch (e) {}
   }
   function netNote(html) {
     let n = document.querySelector('.pq-net')
